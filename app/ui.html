@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>거상 트리오</title>
+<link href="fonts/noto-sans-kr.css" rel="stylesheet"><!-- Noto Sans KR 내장 (인터넷 없이도 적용) -->
+<style>
+:root{
+  --bg:#14161c; --panel:#1c1f27; --panel2:#232733; --line:#2e3342; --text:#e8e6e1; --muted:#9097a8; --dim:#636a7c;
+  --gold:#d9a441; --gold2:#f1c46b; --red:#e05a4f; --green:#4cbf7a; --blue:#5aa2e0; --amber:#e3a33b;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:'Noto Sans KR',sans-serif;font-size:14px;-webkit-user-select:none;user-select:none}
+input,select,button,textarea{font-family:inherit;font-size:inherit;color:inherit}
+input,textarea{-webkit-user-select:text;user-select:text}
+.app{display:flex;flex-direction:column;height:100%;padding:16px 18px 12px;gap:12px}
+
+/* 헤더 */
+header{display:flex;align-items:center;gap:12px}
+.logo{display:flex;align-items:center;gap:10px}
+.logo .mark{width:34px;height:34px;border-radius:8px;background:linear-gradient(135deg,var(--gold2),#a8701d);display:grid;place-items:center;color:#1a1306;font-weight:700;font-size:17px}
+.logo h1{margin:0;font-size:18px;font-weight:700;letter-spacing:-.3px}
+.logo small{display:block;color:var(--muted);font-size:11.5px;font-weight:400;margin-top:1px}
+.spacer{flex:1}
+.chip{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:12.5px;color:var(--muted)}
+.chip b{color:var(--text);font-weight:700}
+.chip .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.chip.ok .dot{background:var(--green)} .chip.need .dot{background:var(--amber);box-shadow:0 0 0 3px rgba(227,163,59,.2)}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 13px;cursor:pointer;transition:.15s;white-space:nowrap}
+.btn:hover{border-color:#4a5166;background:#2a2f3d}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.gold{background:var(--gold);border-color:var(--gold);color:#1a1306;font-weight:700}
+.btn.gold:hover{background:var(--gold2)}
+.btn.ghost{background:transparent}
+.btn.sm{padding:4px 9px;font-size:12px;border-radius:6px}
+.btn.danger{color:#ff9b92}
+
+/* 프리셋 */
+.presets{display:flex;gap:6px;align-items:center}
+.presets .tab{padding:6px 14px;border-radius:8px;background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;font-weight:400}
+.presets .tab:hover{color:var(--text)}
+.presets .tab.on{background:var(--panel);border-color:var(--line);color:var(--gold2);font-weight:700}
+.presets .hint{color:var(--dim);font-size:11.5px;margin-left:6px}
+
+/* 슬롯 */
+.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.slot{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;position:relative;transition:border-color .2s}
+.slot.active{border-color:var(--gold)}
+.slot.st-failed{border-color:rgba(224,90,79,.6)}
+.slot.st-launched{border-color:rgba(76,191,122,.6)}
+.slot .top{display:flex;align-items:center;gap:8px}
+.slot .num{font-weight:700;font-size:15px}
+.slot .num em{font-style:normal;color:var(--dim);font-weight:400;font-size:12px;margin-left:4px}
+.badge{font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(76,191,122,.15);color:var(--green);font-weight:700;display:none}
+.slot.running .badge{display:inline-block}
+select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none;cursor:pointer}
+select:focus{border-color:var(--gold)}
+.otp{width:100%;text-align:center;letter-spacing:6px;font-size:24px;font-weight:700;background:#0f1116;border:1px solid var(--line);border-radius:10px;padding:10px 6px;outline:none;font-variant-numeric:tabular-nums;color:var(--gold2)}
+.otp::placeholder{letter-spacing:1px;font-size:14px;font-weight:400;color:var(--dim)}
+.otp:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(217,164,65,.15)}
+.otp.full{border-color:rgba(76,191,122,.7)}
+.otp.need{border-color:var(--amber);animation:pulse 1.2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 4px rgba(227,163,59,.25)}}
+.nootp{height:52px;display:grid;place-items:center;color:var(--dim);font-size:12.5px;border:1px dashed var(--line);border-radius:10px}
+.status{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:var(--muted);min-height:36px;line-height:1.45}
+.status .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dim);margin-top:5px}
+.st-queued .status .dot,.st-loggingOut .status .dot,.st-submitted .status .dot,.st-otpSent .status .dot,.st-launching .status .dot,.st-waitRetry .status .dot{background:var(--blue);animation:blink 1s infinite}
+.st-needOtp .status .dot{background:var(--amber)} .st-ready .status .dot{background:var(--gold)}
+.st-launched .status .dot,.st-home .status .dot{background:var(--green)} .st-failed .status .dot{background:var(--red)}
+.st-failed .status{color:#f0a49d} .st-launched .status{color:#9fe0b8} .st-needOtp .status{color:#f3cf8f}
+@keyframes blink{50%{opacity:.3}}
+.slot .acts{display:flex;gap:6px}
+.slot .acts .btn{flex:1}
+
+/* 실행 버튼 */
+.go{display:flex;gap:10px;align-items:stretch}
+.go .main{flex:1;border:none;border-radius:12px;padding:15px;cursor:pointer;background:linear-gradient(180deg,#e6b04c,#c98e2a);color:#1a1306;font-weight:700;font-size:18px;letter-spacing:-.3px;box-shadow:0 6px 20px rgba(217,164,65,.18);transition:.15s}
+.go .main:hover{filter:brightness(1.06)}
+.go .main:disabled{filter:grayscale(.7) brightness(.7);cursor:default}
+.go .main small{display:block;font-size:12px;font-weight:400;opacity:.75;margin-top:2px}
+.go .side{display:flex;flex-direction:column;gap:6px;width:150px}
+.go .side .btn{flex:1}
+.timer{color:var(--muted);font-size:12px;text-align:center}
+.timer b{color:var(--gold2)}
+
+/* 진행 바 */
+.job{display:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.job.show{display:block}
+.job .row{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px}
+.bar{height:6px;background:#0f1116;border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--gold),var(--gold2));transition:width .3s}
+
+/* 로그 */
+.logwrap{flex:1;min-height:90px;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.loghead{display:flex;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--muted);gap:8px}
+.log{flex:1;overflow:auto;padding:8px 12px;font-size:12.5px;line-height:1.65;-webkit-user-select:text;user-select:text}
+.log div{white-space:pre-wrap}
+.log .t{color:var(--dim);margin-right:8px;font-variant-numeric:tabular-nums}
+.log .ok{color:#9fe0b8} .log .err{color:#f0a49d} .log .warn{color:#f3cf8f}
+
+/* 모달 */
+.modal{position:fixed;inset:0;background:rgba(5,6,9,.65);display:none;align-items:center;justify-content:center;z-index:20}
+.modal.show{display:flex}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;width:min(760px,94vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.box.small{width:min(440px,92vw)}
+.box h2{margin:0;font-size:16px;padding:16px 18px 0}
+.box .body{padding:14px 18px;overflow:auto}
+.box .foot{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.tabs{display:flex;gap:4px;padding:12px 18px 0;border-bottom:1px solid var(--line)}
+.tabs button{background:none;border:none;padding:8px 14px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;font-weight:400}
+.tabs button.on{color:var(--gold2);border-bottom-color:var(--gold)}
+.pane{display:none}.pane.on{display:block}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
+.field label{font-size:12px;color:var(--muted)}
+.inp{background:#0f1116;border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none;width:100%}
+.inp:focus{border-color:var(--gold)}
+.pathrow{display:flex;gap:6px}
+.note{font-size:12px;color:var(--muted);line-height:1.6;background:#171a21;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:6px 0 12px}
+.note b{color:var(--text)}
+table.acc{width:100%;border-collapse:collapse;font-size:13px}
+table.acc th{color:var(--dim);font-weight:400;text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);font-size:12px}
+table.acc td{padding:7px 6px;border-bottom:1px solid #262a35}
+table.acc td.r{text-align:right;white-space:nowrap}
+.tag{font-size:11px;padding:1px 7px;border-radius:999px;background:#2b3040;color:var(--muted)}
+.tag.on{background:rgba(217,164,65,.15);color:var(--gold2)}
+.tag.bad{background:rgba(224,90,79,.15);color:#f0a49d}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.check{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+.check input{width:16px;height:16px;accent-color:var(--gold)}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:#2a2f3d;border:1px solid var(--line);padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;z-index:30;font-size:13px;pointer-events:none;max-width:80vw}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.toast.err{border-color:var(--red)} .toast.ok{border-color:var(--green)} .toast.warn{border-color:var(--amber)}
+.demo{position:fixed;top:6px;left:50%;transform:translateX(-50%);font-size:11px;background:#3a2d12;color:var(--gold2);padding:2px 10px;border-radius:999px;display:none}
+/* ── 미니 화면 (기본 글자 10px) ── */
+body{font-size:10px}
+.app{padding:8px 10px 8px;gap:7px}
+header{gap:6px}
+.logo{gap:6px}.logo .mark{width:20px;height:20px;border-radius:5px;font-size:9.2px}
+.logo h1{font-size:10.8px}.logo small{display:none}
+.chip{padding:2px 8px;font-size:9.2px;gap:5px}.chip .dot{width:6px;height:6px}
+.btn{padding:3px 8px;border-radius:6px;font-size:9.6px}
+.btn.icon{padding:2px 6px}
+.presets{gap:2px}.presets .tab{padding:2px 9px;border-radius:6px;font-size:9.6px}.presets .hint{display:none}
+.slots{gap:6px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.slot{padding:7px;gap:6px;border-radius:9px}
+.slot .top{gap:5px}
+.slot .num{font-size:10px;flex:none}.slot .num em{display:none}
+.slot select{padding:2px 5px;border-radius:6px;font-size:10px;min-width:0;flex:1}
+.badge{font-size:8.3px;padding:1px 5px}
+.otp{font-size:19px;padding:6px 4px;letter-spacing:4px;border-radius:7px}
+.otp::placeholder{font-size:10px}
+.nootp{height:38px;font-size:9.2px;border-radius:8px}
+.status{min-height:0;font-size:9.2px;gap:4px;align-items:center}
+.status .dot{width:6px;height:6px;margin-top:0}
+.status .txt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status .btn{padding:0 5px;font-size:9.2px;line-height:18px;flex:none}
+.go{gap:6px}
+.go .main{padding:7px;border-radius:9px;font-size:11.7px;box-shadow:none}
+.go .main small{font-size:8.8px;margin-top:0}
+.go .side{width:auto;flex-direction:column;gap:4px}
+.go .side .row{display:flex;gap:4px}.go .side .btn{flex:1}
+.timer{font-size:8.8px;min-width:90px}
+.job{padding:5px 9px;border-radius:8px}.job .row{font-size:9.2px;margin-bottom:3px}.bar{height:4px}
+.logwrap{min-height:50px;border-radius:8px}
+.loghead{padding:2px 8px;font-size:9.2px;cursor:pointer}
+.log{padding:3px 8px;font-size:9.2px;line-height:1.5}
+.logwrap.fold .log{display:none}.logwrap.fold{flex:none;min-height:0}
+.box h2{font-size:11.2px;padding:11px 14px 0}.box .body{padding:9px 14px}.box .foot{padding:7px 14px}
+.tabs{padding:7px 14px 0}.tabs button{padding:5px 10px;font-size:10px}
+.note{font-size:9.2px;padding:7px 10px}
+.field{margin-bottom:8px}.field label{font-size:9.2px}.inp{padding:4px 8px;font-size:10px}
+.check{font-size:10px}
+table.acc{font-size:9.6px}table.acc th{font-size:9.2px}table.acc td{padding:3px 5px}
+.toast{font-size:10px;padding:7px 12px}
+.app{padding:6px 8px;gap:5px}.slot{padding:6px;gap:5px}.slots{gap:5px}
+.logo .mark{width:17px;height:17px;font-size:9.5px}
+.status .btn{line-height:15px}
+.go .main{padding:5px}
+.btn.sm{padding:1px 6px;font-size:9.5px;border-radius:5px}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2e3342;border-radius:5px;border:2px solid var(--panel)}
+</style>
+</head>
+<body>
+<div class="demo" id="demo">미리보기 모드 (실제 동작은 '거상트리오 실행.bat' 으로)</div>
+<div class="app">
+  <header>
+    <div class="logo"><div class="mark">巨</div><div><h1>거상 트리오 <span id="appVer" style="font-size:10.5px;color:var(--dim);font-weight:400"></span></h1><small>3계정 한 번에 접속 · 본클라 패치 → 다클라 자동 반영</small></div></div>
+    <div class="spacer"></div>
+    <div class="chip" id="verChip"><span class="dot"></span><span id="verText">버전 확인 중…</span></div>
+    <button class="btn gold" id="btnPatch" style="display:none">패치</button>
+    <button class="btn ghost icon" id="btnSettings" title="설정">⚙</button>
+  </header>
+
+  <div class="presets" id="presets"></div>
+
+  <div class="slots" id="slots"></div>
+
+  <div class="go">
+    <button class="main" id="btnGo">▶ 한 번에 접속<small id="goSub">OTP 입력 후 Enter</small></button>
+    <div class="side">
+      <div class="timer" id="timer">&nbsp;</div>
+      <div class="row"><button class="btn" id="btnCancel" disabled>중단</button><button class="btn" id="btnBrowser" title="클라별 홈페이지 로그인 화면 보기">창 보기</button></div>
+    </div>
+  </div>
+
+  <div class="job" id="job"><div class="row"><span id="jobText">-</span><span id="jobPct">0%</span></div><div class="bar"><i id="jobBar"></i></div></div>
+
+  <div class="logwrap">
+    <div class="loghead" id="logHead"><span id="logFold">▾</span> 진행 기록<span class="spacer"></span><button class="btn sm ghost" id="btnClearLog">지우기</button></div>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<!-- 설정 -->
+<div class="modal" id="mSettings">
+  <div class="box">
+    <h2>설정</h2>
+    <div class="tabs" id="setTabs">
+      <button data-p="pAcc" class="on">계정</button><button data-p="pPath">클라 경로</button><button data-p="pPatch">패치 · 기타</button>
+    </div>
+    <div class="body">
+      <div class="pane on" id="pAcc">
+        <div class="note">기존 <b>거상스테이션</b>을 쓰셨다면 아래 버튼으로 계정·클라 경로·프리셋을 한 번에 가져올 수 있습니다.
+          (거상스테이션 폴더의 <b>GersangStation.dll.config</b> 선택) 같은 PC·같은 Windows 계정이면 비밀번호도 그대로 옮겨집니다.</div>
+        <button class="btn" id="btnImport" style="margin-bottom:14px">거상스테이션 설정 가져오기</button>
+        <table class="acc"><thead><tr><th>표시 이름</th><th>아이디</th><th>OTP</th><th>비밀번호</th><th></th></tr></thead><tbody id="accBody"></tbody></table>
+        <div style="margin-top:16px;font-weight:700;font-size:13px" id="accFormTitle">계정 추가</div>
+        <div class="grid2" style="margin-top:8px">
+          <div class="field"><label>아이디</label><input class="inp" id="fId" autocomplete="off"></div>
+          <div class="field"><label>비밀번호 <span id="pwHint" style="color:var(--dim)"></span></label><input class="inp" id="fPw" type="password" autocomplete="new-password"></div>
+          <div class="field"><label>표시 이름 (선택)</label><input class="inp" id="fNick" placeholder="예) 본캐 · 아내 부캐"></div>
+          <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" id="fOtp" checked> 휴대폰 OTP 사용 계정</label></div>
+        </div>
+        <div style="display:flex;gap:8px"><button class="btn gold" id="btnAccSave">계정 저장</button><button class="btn" id="btnAccReset">새로 입력</button></div>
+      </div>
+
+      <div class="pane" id="pPath">
+        <div class="note">본클라(1클라)는 실제 거상 설치 폴더, 2·3클라는 본클라를 <b>바로가기(심볼릭 링크)</b>로 연결한 폴더입니다.
+          패치는 본클라에만 받고, 2·3클라는 링크라서 자동 반영됩니다. 처음 쓰거나 2·3클라 폴더가 없으면 <b>다클라 재구성</b>을 눌러 만들어주세요.</div>
+        <div class="field"><label>1클라 (본클라)</label><div class="pathrow"><input class="inp" id="path0" placeholder="D:\AKInteractive\Gersang"><button class="btn" data-pick="0">찾기</button></div></div>
+        <div class="field"><label>2클라</label><div class="pathrow"><input class="inp" id="path1" placeholder="D:\AKInteractive\Gersang2"><button class="btn" data-pick="1">찾기</button></div></div>
+        <div class="field"><label>3클라</label><div class="pathrow"><input class="inp" id="path2" placeholder="D:\AKInteractive\Gersang3"><button class="btn" data-pick="2">찾기</button></div></div>
+        <div style="display:flex;gap:8px"><button class="btn gold" id="btnPathSave">경로 저장</button><button class="btn" id="btnRebuild">다클라 재구성 (2·3클라 링크 다시 만들기)</button></div>
+      </div>
+
+      <div class="pane" id="pPatch">
+        <div class="note">거상 서버의 패치 파일 중 <b>바뀐 것만</b> 받아 본클라에 적용한 뒤, 2·3클라 링크를 다시 맞춥니다. (거상스테이션과 같은 방식)<br>
+          패치 중에는 거상을 모두 종료해주세요.</div>
+        <label class="check" style="margin-bottom:14px"><input type="checkbox" id="optDelete"> 패치 후 내려받은 패치 파일 삭제</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="btnCheckVer">최신 버전 확인</button>
+          <button class="btn gold" id="btnPatch2">지금 패치</button>
+          <button class="btn" id="btnPatchForce">같은 버전이어도 다시 패치</button>
+        </div>
+        <div class="note" style="margin-top:16px" id="starterNote"></div>
+      </div>
+    </div>
+    <div class="foot"><button class="btn" data-close="mSettings">닫기</button></div>
+  </div>
+</div>
+
+<!-- 확인창 -->
+<div class="modal" id="mConfirm">
+  <div class="box small">
+    <h2 id="cTitle">확인</h2>
+    <div class="body" id="cBody" style="white-space:pre-wrap;line-height:1.6"></div>
+    <div class="foot"><button class="btn" id="cNo">아니오</button><button class="btn gold" id="cYes">예</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const LABEL = ['본클라', '2클라', '3클라'];
+const S = { accounts: [], presets: [], currentPreset: 0, clientPaths: ['', '', ''], version: {}, running: [false, false, false],
+            slotState: ['idle', 'idle', 'idle'], slotText: ['대기', '대기', '대기'], busyRun: false, job: null, otpT0: null, editing: null };
+
+/* ── 호스트 통신 ── */
+const host = window.chrome && window.chrome.webview;
+function send(obj) { if (host) host.postMessage(obj); else demoHost(obj); }
+if (host) host.addEventListener('message', e => onMsg(e.data));
+
+function onMsg(m) {
+  switch (m.type) {
+    case 'state':
+      Object.assign(S, { accounts: m.accounts || [], presets: m.presets || [], currentPreset: m.currentPreset || 0,
+        clientPaths: m.clientPaths || ['', '', ''], version: m.version || {}, starterOk: m.starterOk });
+      $('#optDelete').checked = !!m.deleteAfter;
+      $('#appVer').textContent = m.appVersion ? 'v' + m.appVersion : '';
+      renderAll(); break;
+    case 'log': addLog(m.text, m.level, m.time); break;
+    case 'toast': toast(m.text, m.level); break;
+    case 'slot': S.slotState[m.slot] = m.state; S.slotText[m.slot] = m.text; renderSlotStatus(m.slot); break;
+    case 'needOtp': {
+      const inp = $(`#otp${m.slot}`);
+      if (inp) { inp.value = ''; inp.classList.add('need'); inp.classList.remove('full'); inp.focus(); toast(`${LABEL[m.slot]}: ${m.reason}`, 'warn'); }
+      else {   // 'OTP 미사용'으로 등록된 계정인데 OTP 를 요구받은 경우
+        const code = (prompt(`${LABEL[m.slot]}: ${m.reason}`) || '').replace(/\D/g, '');
+        if (code.length === 8) send({ cmd: 'otp', slot: m.slot, code }); else send({ cmd: 'skip', slot: m.slot });
+      }
+      break; }
+    case 'confirm':
+      ask(`${LABEL[m.slot]} - 홈페이지 확인`, m.message).then(yes => send({ cmd: 'confirmReply', slot: m.slot, yes })); break;
+    case 'runStart': S.busyRun = true; renderGo(); break;
+    case 'runDone':
+      S.busyRun = false; S.otpT0 = null;
+      $$('.otp').forEach(i => { i.value = ''; i.classList.remove('full', 'need'); });
+      renderGo(); if (m.total) toast(`접속 완료 ${m.ok} / ${m.total}`, m.ok === m.total ? 'ok' : 'warn'); break;
+    case 'running': S.running = m.slots; $$('.slot').forEach((el, i) => el.classList.toggle('running', !!S.running[i])); break;
+    case 'folder': $(`#path${m.slot}`).value = m.path; break;
+    case 'job': showJob(m); break;
+    case 'jobDone':
+      S.job = null; $('#job').classList.remove('show'); if (m.version) S.version = m.version; renderVersion(); setJobButtons(false);
+      if (!m.ok && m.mode !== 'version') toast(m.error || '작업 실패', 'err');
+      if (m.ok && m.mode === 'patch') toast('패치 완료', 'ok');
+      if (m.ok && m.mode === 'rebuild') toast('다클라 재구성 완료', 'ok');
+      break;
+    case 'starterMissing':
+      ask('게임 스타터 필요', '거상 게임 스타터(GersangGameStarter)가 설치되어 있지 않습니다.\n공식 설치 파일을 내려받으시겠습니까?')
+        .then(y => y && send({ cmd: 'openUrl', url: m.url })); break;
+  }
+}
+
+/* ── 그리기 ── */
+const accById = id => S.accounts.find(a => a.id.toLowerCase() === String(id || '').toLowerCase());
+const preset = () => S.presets[S.currentPreset] || { name: '', slots: ['', '', ''] };
+
+function renderAll() { renderPresets(); renderSlots(); renderVersion(); renderAccounts(); renderPaths(); renderGo(); }
+
+function renderPresets() {
+  const el = $('#presets'); el.innerHTML = '';
+  S.presets.forEach((p, i) => {
+    const b = document.createElement('button'); b.className = 'tab' + (i === S.currentPreset ? ' on' : ''); b.textContent = p.name;
+    b.title = '더블클릭하면 이름을 바꿀 수 있습니다';
+    b.onclick = () => { if (S.busyRun) return; S.currentPreset = i; savePresets(); renderAll(); };
+    b.ondblclick = () => { const n = prompt('프리셋 이름', p.name); if (n && n.trim()) { p.name = n.trim().slice(0, 12); savePresets(); renderPresets(); } };
+    el.appendChild(b);
+  });
+  const h = document.createElement('span'); h.className = 'hint'; h.textContent = '더블클릭: 이름 변경'; el.appendChild(h);
+}
+
+function renderSlots() {
+  const el = $('#slots');
+  const keep = {}; $$('#slots .otp').forEach(o => keep[o.dataset.slot] = o.value);   // 다시 그려도 입력한 OTP 유지
+  el.innerHTML = '';
+  const p = preset();
+  for (let i = 0; i < 3; i++) {
+    const acc = accById(p.slots[i]);
+    const card = document.createElement('div');
+    card.className = `slot st-${S.slotState[i]}` + (S.running[i] ? ' running' : '');
+    card.id = `slot${i}`;
+    const opts = ['<option value="">— 선택 안 함 —</option>']
+      .concat(S.accounts.map(a => `<option value="${esc(a.id)}" ${acc && acc.id === a.id ? 'selected' : ''}>${esc(a.nick || a.id)}</option>`));
+    card.innerHTML = `
+      <div class="top"><span class="num">${i + 1}클라</span><select data-slot="${i}">${opts.join('')}</select></div>
+      ${acc ? (acc.otp ? `<input class="otp" id="otp${i}" data-slot="${i}" inputmode="numeric" maxlength="8" placeholder="OTP 8자리" autocomplete="off">`
+                       : `<div class="nootp">OTP 없음</div>`)
+            : `<div class="nootp">접속 안 함</div>`}
+      <div class="status"><span class="dot"></span><span class="txt"></span><span class="badge">실행 중</span>
+        <button class="btn" data-home="${i}" ${acc ? '' : 'disabled'} title="이 계정으로 거상 홈페이지 열기 (로그인 상태)"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg></button><button class="btn" data-one="${i}" ${acc ? '' : 'disabled'} title="이 계정만 게임 접속">▶</button><button class="btn" data-skip="${i}" title="건너뛰기">⏭</button></div>`;
+    el.appendChild(card);
+    const o = card.querySelector('.otp'); if (o && keep[i]) { o.value = keep[i]; o.classList.toggle('full', o.value.length === 8); }
+    renderSlotStatus(i);
+  }
+  $$('#slots select').forEach(s => s.onchange = () => { preset().slots[+s.dataset.slot] = s.value; savePresets(); renderSlots(); renderGo(); });
+  $$('#slots .otp').forEach(inp => {
+    inp.oninput = () => {
+      inp.value = inp.value.replace(/\D/g, '').slice(0, 8);
+      inp.classList.toggle('full', inp.value.length === 8);
+      if (inp.value.length && !S.otpT0) S.otpT0 = Date.now();
+      const i = +inp.dataset.slot;
+      if (inp.value.length === 8) {
+        inp.classList.remove('need');
+        if (S.slotState[i] === 'needOtp') { send({ cmd: 'otp', slot: i, code: inp.value }); }   // 진행 중 재입력 → 바로 전송
+        else { const nx = $$('#slots .otp').find(o => +o.dataset.slot > i && o.value.length < 8); if (nx) nx.focus(); }
+      }
+      renderGo();
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (!S.busyRun) go(); } };
+  });
+  $$('[data-one]').forEach(b => b.onclick = () => go([+b.dataset.one]));
+  $$('[data-home]').forEach(b => b.onclick = () => { const i = +b.dataset.home, o = $(`#otp${i}`);
+    send({ cmd: 'homepage', slot: i, otp: o ? o.value : '' }); });
+  $$('[data-skip]').forEach(b => b.onclick = () => send({ cmd: 'skip', slot: +b.dataset.skip }));
+}
+
+function renderSlotStatus(i) {
+  const card = $(`#slot${i}`); if (!card) return;
+  card.className = card.className.replace(/\bst-\S+/g, '').trim() + ` st-${S.slotState[i]}`;
+  card.classList.toggle('active', ['queued', 'loggingOut', 'submitted', 'needOtp', 'otpSent', 'launching', 'waitRetry'].includes(S.slotState[i]));
+  const acc = accById(preset().slots[i]);
+  let t = S.slotText[i];
+  if (S.slotState[i] === 'idle') t = acc ? `${acc.id} · 대기` : '계정을 선택하면 접속 대상에 포함됩니다';
+  card.querySelector('.status .txt').textContent = t;
+}
+
+function renderVersion() {
+  const v = S.version || {}; const chip = $('#verChip');
+  chip.classList.remove('ok', 'need');
+  if (!S.clientPaths[0]) { $('#verText').innerHTML = '설정에서 클라 경로를 지정해주세요'; $('#btnPatch').style.display = 'none'; return; }
+  if (v.latest == null) { $('#verText').innerHTML = S.job && S.job.mode === 'version' ? '버전 확인 중…' : '버전 정보 없음'; $('#btnPatch').style.display = 'none'; return; }
+  const need = v.current != null && v.current !== v.latest;
+  chip.classList.add(need ? 'need' : 'ok');
+  $('#verText').innerHTML = need ? `<b>${v.current ?? '?'}</b>→<b>${v.latest}</b> 패치 필요` : `최신 <b>${v.latest}</b>`;
+  $('#btnPatch').style.display = need ? '' : 'none';
+  $('#starterNote').innerHTML = S.starterOk ? '거상 게임 스타터: <b>설치됨</b>' : '거상 게임 스타터: <b style="color:#f0a49d">설치 안 됨</b> — 거상 홈페이지 자료실에서 GersangGameStarter 를 설치해주세요.';
+}
+
+function targets() { const p = preset(); return [0, 1, 2].filter(i => p.slots[i] && accById(p.slots[i]) && !S.running[i]); }
+function missingOtp(list) { return list.filter(i => { const a = accById(preset().slots[i]); const o = $(`#otp${i}`); return a && a.otp && (!o || o.value.length !== 8); }); }
+
+function renderGo() {
+  const t = targets(), miss = missingOtp(t);
+  const btn = $('#btnGo');
+  btn.disabled = S.busyRun || t.length === 0 || !!(S.job && S.job.mode !== 'version');
+  $('#btnCancel').disabled = !S.busyRun;
+  const n = t.length;
+  btn.firstChild.nodeValue = S.busyRun ? '접속 중…' : `▶ ${n}계정 한 번에 접속`;
+  $('#goSub').textContent = S.busyRun ? '동시 로그인 → 1·2·3클라 순서 실행'
+    : n === 0 ? (S.running.some(x => x) ? '모두 실행 중' : '계정을 선택해주세요')
+    : miss.length ? `OTP 남음: ${miss.map(i => i + 1 + '클라').join(', ')}` : '준비 완료 · Enter';
+}
+
+setInterval(() => {
+  const el = $('#timer');
+  if (S.otpT0) { const s = Math.floor((Date.now() - S.otpT0) / 1000); el.innerHTML = `OTP 입력 <b>${s}초</b> 경과`; }
+  else el.innerHTML = '&nbsp;';
+}, 500);
+
+function renderAccounts() {
+  const tb = $('#accBody'); tb.innerHTML = '';
+  if (!S.accounts.length) { tb.innerHTML = '<tr><td colspan="5" style="color:var(--dim);padding:14px 6px">등록된 계정이 없습니다.</td></tr>'; }
+  S.accounts.forEach((a, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${esc(a.nick || a.id)}</td><td>${esc(a.id)}</td>
+      <td><span class="tag ${a.otp ? 'on' : ''}">${a.otp ? '사용' : '안 함'}</span></td>
+      <td><span class="tag ${a.hasPw ? '' : 'bad'}">${a.hasPw ? '저장됨' : '없음'}</span></td>
+      <td class="r"><button class="btn sm" data-up="${i}" ${i ? '' : 'disabled'}>↑</button> <button class="btn sm" data-dn="${i}" ${i < S.accounts.length - 1 ? '' : 'disabled'}>↓</button>
+        <button class="btn sm" data-ed="${i}">수정</button> <button class="btn sm danger" data-del="${i}">삭제</button></td>`;
+    tb.appendChild(tr);
+  });
+  $$('[data-ed]').forEach(b => b.onclick = () => editAcc(S.accounts[+b.dataset.ed]));
+  $$('[data-del]').forEach(b => b.onclick = () => { const a = S.accounts[+b.dataset.del];
+    ask('계정 삭제', `${a.nick || a.id} (${a.id}) 계정을 삭제할까요?`).then(y => y && send({ cmd: 'deleteAccount', id: a.id })); });
+  $$('[data-up]').forEach(b => b.onclick = () => send({ cmd: 'moveAccount', id: S.accounts[+b.dataset.up].id, dir: -1 }));
+  $$('[data-dn]').forEach(b => b.onclick = () => send({ cmd: 'moveAccount', id: S.accounts[+b.dataset.dn].id, dir: 1 }));
+}
+function editAcc(a) {
+  S.editing = a ? a.id : null;
+  $('#accFormTitle').textContent = a ? `계정 수정 — ${a.id}` : '계정 추가';
+  $('#fId').value = a ? a.id : ''; $('#fPw').value = ''; $('#fNick').value = a ? (a.nick || '') : ''; $('#fOtp').checked = a ? !!a.otp : true;
+  $('#pwHint').textContent = a ? '(비워두면 기존 비밀번호 유지)' : '';
+  $('#fId').focus();
+}
+function renderPaths() { for (let i = 0; i < 3; i++) $(`#path${i}`).value = S.clientPaths[i] || ''; }
+
+/* ── 동작 ── */
+function savePresets() { send({ cmd: 'savePresets', presets: S.presets, currentPreset: S.currentPreset }); }
+
+function go(only) {
+  if (S.busyRun) return;
+  const list = (only || targets()).filter(i => !S.running[i]);
+  if (!list.length) return;
+  const v = S.version || {};
+  const proceed = () => {
+    const otps = [0, 1, 2].map(i => { const o = $(`#otp${i}`); return o ? o.value : ''; });
+    send({ cmd: 'run', slots: list, otps });
+  };
+  if (v.latest != null && v.current != null && v.current !== v.latest) {
+    ask('패치가 필요합니다', `현재 ${v.current} → 최신 ${v.latest}\n패치하지 않으면 게임 실행 중 공식 패처가 뜰 수 있습니다.\n\n[예] 먼저 패치하기   [아니오] 그냥 접속`)
+      .then(y => y ? send({ cmd: 'patch' }) : proceed());
+    return;
+  }
+  proceed();
+}
+
+function showJob(m) {
+  S.job = m; setJobButtons(m.mode !== 'version');
+  if (m.mode === 'version') { renderVersion(); return; }
+  $('#job').classList.add('show');
+  $('#jobText').textContent = (m.mode === 'rebuild' ? '[다클라 재구성] ' : '[패치] ') + m.text;
+  $('#jobPct').textContent = m.pct + '%'; $('#jobBar').style.width = m.pct + '%';
+}
+function setJobButtons(busy) { ['#btnPatch', '#btnPatch2', '#btnPatchForce', '#btnRebuild', '#btnCheckVer'].forEach(s => $(s).disabled = busy); renderGo(); }
+
+function addLog(text, level = 'info', time) {
+  const d = document.createElement('div'); d.className = level;
+  d.innerHTML = `<span class="t">${time || new Date().toTimeString().slice(0, 8)}</span>${esc(text)}`;
+  const log = $('#log'); log.appendChild(d); log.scrollTop = log.scrollHeight;
+  while (log.children.length > 400) log.firstChild.remove();
+}
+let toastT; function toast(t, lv = 'info') { const el = $('#toast'); el.textContent = t; el.className = 'toast show ' + lv; clearTimeout(toastT); toastT = setTimeout(() => el.className = 'toast ' + lv, 3200); }
+function ask(title, body) {
+  return new Promise(res => {
+    $('#cTitle').textContent = title; $('#cBody').textContent = body; $('#mConfirm').classList.add('show');
+    const done = v => { $('#mConfirm').classList.remove('show'); $('#cYes').onclick = $('#cNo').onclick = null; res(v); };
+    $('#cYes').onclick = () => done(true); $('#cNo').onclick = () => done(false);
+  });
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+/* ── 버튼 연결 ── */
+$('#btnGo').onclick = () => go();
+$('#btnCancel').onclick = () => send({ cmd: 'cancel' });
+$('#btnBrowser').onclick = () => send({ cmd: 'showBrowser' });
+$('#btnClearLog').onclick = e => { e.stopPropagation(); $('#log').innerHTML = ''; };
+$('#logHead').onclick = () => { const w = $('.logwrap'); w.classList.toggle('fold'); $('#logFold').textContent = w.classList.contains('fold') ? '▸' : '▾'; };
+$('#btnPatch').onclick = $('#btnPatch2').onclick = () => send({ cmd: 'patch' });
+$('#btnPatchForce').onclick = () => ask('다시 패치', '최신 버전이어도 마지막 패치 파일을 다시 받아 적용합니다. 진행할까요?').then(y => y && send({ cmd: 'patch', force: true }));
+$('#btnCheckVer').onclick = () => send({ cmd: 'checkVersion' });
+$('#btnRebuild').onclick = () => ask('다클라 재구성', '2·3클라 폴더를 본클라 링크로 다시 만듭니다.\n(각 클라의 Assets\\Config 설정은 유지됩니다)\n진행할까요?').then(y => y && send({ cmd: 'rebuild' }));
+$('#btnSettings').onclick = () => { editAcc(null); $('#mSettings').classList.add('show'); };
+$$('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).classList.remove('show'));
+$$('#setTabs button').forEach(b => b.onclick = () => { $$('#setTabs button').forEach(x => x.classList.toggle('on', x === b)); $$('.pane').forEach(p => p.classList.toggle('on', p.id === b.dataset.p)); });
+$('#btnImport').onclick = () => send({ cmd: 'importStation' });
+$('#btnAccReset').onclick = () => editAcc(null);
+$('#btnAccSave').onclick = () => {
+  send({ cmd: 'saveAccount', originalId: S.editing, id: $('#fId').value.trim(), pw: $('#fPw').value, nick: $('#fNick').value.trim(), otp: $('#fOtp').checked });
+  $('#fPw').value = ''; editAcc(null);
+};
+$$('[data-pick]').forEach(b => b.onclick = () => send({ cmd: 'pickFolder', slot: +b.dataset.pick }));
+$('#btnPathSave').onclick = () => send({ cmd: 'savePaths', clientPaths: [0, 1, 2].map(i => $(`#path${i}`).value.trim()) });
+$('#optDelete').onchange = () => send({ cmd: 'saveOptions', deleteAfter: $('#optDelete').checked, autoLaunch: true });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('.modal.show').forEach(m => { if (m.id !== 'mConfirm') m.classList.remove('show'); }); });
+
+/* ── 미리보기용 가짜 호스트 (실제 프로그램에서는 사용 안 함) ── */
+function demoHost(m) {
+  const reply = x => setTimeout(() => onMsg(x), 120);
+  if (m.cmd === 'init') {
+    $('#demo').style.display = 'block';
+    reply({ type: 'state', clientPaths: ['D:\\AKInteractive\\Gersang', 'D:\\AKInteractive\\Gersang2', 'D:\\AKInteractive\\Gersang3'],
+      presets: [{ name: '프리셋 1', slots: ['sample1', 'sample2', 'sample3'] }, { name: '프리셋 2', slots: ['sample4', '', ''] }, { name: '프리셋 3', slots: ['', '', ''] }, { name: '프리셋 4', slots: ['', '', ''] }],
+      currentPreset: 0, deleteAfter: true, starterOk: true, version: { current: 34621, latest: 34622 },
+      accounts: [{ id: 'sample1', nick: '본캐', otp: true, hasPw: true }, { id: 'sample2', nick: '부캐1', otp: true, hasPw: true },
+                 { id: 'sample3', nick: '부캐2', otp: true, hasPw: true }, { id: 'sample4', nick: '예시 계정', otp: false, hasPw: true }] });
+    reply({ type: 'log', text: '거상 트리오 준비 완료', level: 'ok' });
+  }
+  if (m.cmd === 'run') {
+    reply({ type: 'runStart' });
+    m.slots.forEach((s, k) => {
+      setTimeout(() => onMsg({ type: 'slot', slot: s, state: 'submitted', text: '로그인 중' }), 300 + k * 400);
+      setTimeout(() => onMsg({ type: 'slot', slot: s, state: 'ready', text: '로그인 완료' }), 1500 + k * 400);
+      setTimeout(() => onMsg({ type: 'slot', slot: s, state: 'launched', text: '접속 완료' }), 3000 + k * 1500);
+    });
+    setTimeout(() => onMsg({ type: 'runDone', ok: m.slots.length, total: m.slots.length }), 3300 + m.slots.length * 1500);
+  }
+  if (m.cmd === 'homepage') reply({ type: 'toast', text: `${m.slot + 1}클라 홈페이지 창을 엽니다 (미리보기)`, level: 'info' });
+}
+
+send({ cmd: 'init' });
+})();
+</script>
+</body>
+</html>
