@@ -184,6 +184,9 @@ html{touch-action:manipulation}
 .seg button{background:var(--panel2);border:none;border-right:1px solid var(--line);padding:3px 10px;cursor:pointer;font-size:10.5px}
 .seg button:last-child{border-right:none}
 .seg button.on{background:var(--gold);color:#1a1306;font-weight:700}
+.otp.full{border-color:var(--gold)}
+.otp.ok{border-color:var(--green);box-shadow:0 0 0 2px rgba(76,191,122,.25)}
+.otp.bad{border-color:var(--red);box-shadow:0 0 0 2px rgba(224,90,79,.3)}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2e3342;border-radius:5px;border:2px solid var(--panel)}
 </style>
 </head>
@@ -267,6 +270,8 @@ html{touch-action:manipulation}
         <div class="field"><label>화면 크기 (글자·버튼·창 크기 함께 조정, 바로 적용)</label>
           <div class="seg" id="scaleSeg"><button data-s="0.9">90%</button><button data-s="1">100%</button><button data-s="1.2">120%</button><button data-s="1.35">135%</button><button data-s="1.5">150%</button><button data-s="1.75">175%</button></div>
           <div style="color:var(--dim);font-size:9.5px;margin-top:3px">단축키: Ctrl + 마우스 휠 / Ctrl + = · Ctrl + - · Ctrl + 0(100%)</div></div>
+        <label class="check" style="margin-bottom:4px"><input type="checkbox" id="optFollow"> 계정별 인게임 화면 설정 따라가기</label>
+        <div style="color:var(--dim);font-size:9.5px;margin:0 0 10px 22px;line-height:1.5">1·2·3클라에 계정 순서를 바꿔도, 각 계정이 쓰던 화면 설정(클라별 Assets\Config)이 그 계정을 따라갑니다.<br>처음 한 번은 평소 순서로 접속해 기준을 만들어 주세요.</div>
         <label class="check" style="margin-bottom:14px"><input type="checkbox" id="optDelete"> 패치 후 내려받은 패치 파일 삭제</label>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn" id="btnCheckVer">최신 버전 확인</button>
@@ -310,7 +315,7 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const LABEL = ['본클라', '2클라', '3클라'];
 const S = { accounts: [], presets: [], currentPreset: 0, clientPaths: ['', '', ''], version: {}, running: [false, false, false],
-            slotState: ['idle', 'idle', 'idle'], slotText: ['대기', '대기', '대기'], busyRun: false, job: null, otpT0: null, editing: null };
+            slotState: ['idle', 'idle', 'idle'], verified: [null, null, null], slotText: ['대기', '대기', '대기'], busyRun: false, job: null, otpT0: null, editing: null };
 
 /* ── 호스트 통신 ── */
 const host = window.chrome && window.chrome.webview;
@@ -323,15 +328,20 @@ function onMsg(m) {
       Object.assign(S, { accounts: m.accounts || [], presets: m.presets || [], currentPreset: m.currentPreset || 0,
         clientPaths: m.clientPaths || ['', '', ''], version: m.version || {}, starterOk: m.starterOk });
       $('#optDelete').checked = !!m.deleteAfter;
+      $('#optFollow').checked = m.followDisplay !== false;
       S.scale = m.uiScale || 1; renderScale();
       if (m.appVersion) $('#appVer').textContent = 'v' + m.appVersion;
       renderAll(); break;
     case 'log': addLog(m.text, m.level, m.time); break;
     case 'toast': toast(m.text, m.level); break;
     case 'slot': S.slotState[m.slot] = m.state; S.slotText[m.slot] = m.text; renderSlotStatus(m.slot); break;
+    case 'verify': {
+      S.verified[m.slot] = m.ok; paintOtp(m.slot);
+      if (!m.ok) toast(`${LABEL[m.slot]}: OTP 확인 실패`, 'err');
+      renderGo(); break; }
     case 'needOtp': {
       const inp = $(`#otp${m.slot}`);
-      if (inp) { inp.value = ''; inp.classList.add('need'); inp.classList.remove('full'); inp.focus(); toast(`${LABEL[m.slot]}: ${m.reason}`, 'warn'); }
+      if (inp) { inp.value = ''; inp.classList.add('need'); inp.classList.remove('full', 'ok'); inp.focus(); toast(`${LABEL[m.slot]}: ${m.reason}`, 'warn'); }
       else {   // 'OTP 미사용'으로 등록된 계정인데 OTP 를 요구받은 경우
         const code = (prompt(`${LABEL[m.slot]}: ${m.reason}`) || '').replace(/\D/g, '');
         if (code.length === 8) send({ cmd: 'otp', slot: m.slot, code }); else send({ cmd: 'skip', slot: m.slot });
@@ -342,7 +352,8 @@ function onMsg(m) {
     case 'runStart': S.busyRun = true; renderGo(); break;
     case 'runDone':
       S.busyRun = false; S.otpT0 = null;
-      $$('.otp').forEach(i => { i.value = ''; i.classList.remove('full', 'need'); });
+      S.verified = [null, null, null];
+      $$('.otp').forEach(i => { i.value = ''; i.classList.remove('full', 'need', 'ok', 'bad'); });
       renderGo(); if (m.total) toast(`접속 완료 ${m.ok} / ${m.total}`, m.ok === m.total ? 'ok' : 'warn'); break;
     case 'running': S.running = m.slots; $$('.slot').forEach((el, i) => el.classList.toggle('running', !!S.running[i])); break;
     case 'folder': $(`#path${m.slot}`).value = m.path; break;
@@ -397,20 +408,23 @@ function renderSlots() {
       <div class="status"><span class="dot"></span><span class="txt"></span><span class="badge">실행 중</span>
         <button class="btn" data-home="${i}" ${acc ? '' : 'disabled'} title="이 계정으로 거상 홈페이지 열기 (로그인 상태)"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg></button><button class="btn" data-one="${i}" ${acc ? '' : 'disabled'} title="이 계정만 게임 접속">▶</button><button class="btn" data-skip="${i}" title="건너뛰기">⏭</button></div>`;
     el.appendChild(card);
-    const o = card.querySelector('.otp'); if (o && keep[i]) { o.value = keep[i]; o.classList.toggle('full', o.value.length === 8); }
+    const o = card.querySelector('.otp'); if (o && keep[i]) { o.value = keep[i]; }
+    paintOtp(i);
     renderSlotStatus(i);
   }
-  $$('#slots select').forEach(s => s.onchange = () => { preset().slots[+s.dataset.slot] = s.value; savePresets(); renderSlots(); renderGo(); });
+  $$('#slots select').forEach(s => s.onchange = () => { S.verified[+s.dataset.slot] = null; preset().slots[+s.dataset.slot] = s.value; savePresets(); renderSlots(); renderGo(); });
   $$('#slots .otp').forEach(inp => {
     inp.oninput = () => {
       inp.value = inp.value.replace(/\D/g, '').slice(0, 8);
+      const i = +inp.dataset.slot;
+      S.verified[i] = null; inp.classList.remove('ok', 'bad');
       inp.classList.toggle('full', inp.value.length === 8);
       if (inp.value.length && !S.otpT0) S.otpT0 = Date.now();
-      const i = +inp.dataset.slot;
       if (inp.value.length === 8) {
         inp.classList.remove('need');
-        if (S.slotState[i] === 'needOtp') { send({ cmd: 'otp', slot: i, code: inp.value }); }   // 진행 중 재입력 → 바로 전송
-        else { const nx = $$('#slots .otp').find(o => +o.dataset.slot > i && o.value.length < 8); if (nx) nx.focus(); }
+        if (S.slotState[i] === 'needOtp') send({ cmd: 'otp', slot: i, code: inp.value });     // 진행 중 재입력
+        else if (!S.busyRun) send({ cmd: 'prelogin', slot: i, code: inp.value });           // 입력 즉시 OTP 확인 시작
+        const nx = $$('#slots .otp').find(o => +o.dataset.slot > i && o.value.length < 8); if (nx) nx.focus();
       }
       renderGo();
     };
@@ -422,6 +436,12 @@ function renderSlots() {
   $$('[data-skip]').forEach(b => b.onclick = () => send({ cmd: 'skip', slot: +b.dataset.skip }));
 }
 
+function paintOtp(i) {
+  const o = $(`#otp${i}`); if (!o) return;
+  const v = S.verified[i];
+  o.classList.toggle('ok', v === true); o.classList.toggle('bad', v === false);
+  o.classList.toggle('full', v == null && o.value.length === 8);
+}
 function renderSlotStatus(i) {
   const card = $(`#slot${i}`); if (!card) return;
   card.className = card.className.replace(/\bst-\S+/g, '').trim() + ` st-${S.slotState[i]}`;
@@ -445,7 +465,8 @@ function renderVersion() {
 }
 
 function targets() { const p = preset(); return [0, 1, 2].filter(i => p.slots[i] && accById(p.slots[i]) && !S.running[i]); }
-function missingOtp(list) { return list.filter(i => { const a = accById(preset().slots[i]); const o = $(`#otp${i}`); return a && a.otp && (!o || o.value.length !== 8); }); }
+function missingOtp(list) { return list.filter(i => { const a = accById(preset().slots[i]); const o = $(`#otp${i}`); return a && a.otp && S.verified[i] !== true && (!o || o.value.length !== 8); }); }
+function checkingOtp(list) { return list.filter(i => { const o = $(`#otp${i}`); return o && o.value.length === 8 && S.verified[i] == null; }); }
 
 function renderGo() {
   const t = targets(), miss = missingOtp(t);
@@ -456,7 +477,8 @@ function renderGo() {
   btn.firstChild.nodeValue = S.busyRun ? '접속 중…' : `▶ ${n}계정 한 번에 접속`;
   $('#goSub').textContent = S.busyRun ? '동시 로그인 → 1·2·3클라 순서 실행'
     : n === 0 ? (S.running.some(x => x) ? '모두 실행 중' : '계정을 선택해주세요')
-    : miss.length ? `OTP 남음: ${miss.map(i => i + 1 + '클라').join(', ')}` : '준비 완료 · Enter';
+    : miss.length ? `OTP 남음: ${miss.map(i => i + 1 + '클라').join(', ')}`
+    : checkingOtp(t).length ? 'OTP 확인 중… (눌러도 확인 후 이어서 실행)' : '준비 완료 · Enter';
 }
 
 setInterval(() => {
@@ -594,7 +616,8 @@ $('#btnAccSave').onclick = () => {
 };
 $$('[data-pick]').forEach(b => b.onclick = () => send({ cmd: 'pickFolder', slot: +b.dataset.pick }));
 $('#btnPathSave').onclick = () => send({ cmd: 'savePaths', clientPaths: [0, 1, 2].map(i => $(`#path${i}`).value.trim()) });
-$('#optDelete').onchange = () => send({ cmd: 'saveOptions', deleteAfter: $('#optDelete').checked, autoLaunch: true });
+$('#optDelete').onchange = () => send({ cmd: 'saveOptions', deleteAfter: $('#optDelete').checked });
+$('#optFollow').onchange = () => send({ cmd: 'saveOptions', followDisplay: $('#optFollow').checked });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('.modal.show').forEach(m => { if (m.id !== 'mConfirm' && m.id !== 'mPass') m.classList.remove('show'); }); });
 
 /* ── 미리보기용 가짜 호스트 (실제 프로그램에서는 사용 안 함) ── */
@@ -604,7 +627,7 @@ function demoHost(m) {
     $('#demo').style.display = 'block';
     reply({ type: 'state', clientPaths: ['D:\\AKInteractive\\Gersang', 'D:\\AKInteractive\\Gersang2', 'D:\\AKInteractive\\Gersang3'],
       presets: [{ name: '프리셋 1', slots: ['sample1', 'sample2', 'sample3'] }, { name: '프리셋 2', slots: ['sample4', '', ''] }, { name: '프리셋 3', slots: ['', '', ''] }, { name: '프리셋 4', slots: ['', '', ''] }],
-      currentPreset: 0, deleteAfter: true, starterOk: true, appVersion: '1.3.0', uiScale: 1, version: { current: 34621, latest: 34622 },
+      currentPreset: 0, deleteAfter: true, starterOk: true, appVersion: '1.4.0', uiScale: 1, version: { current: 34621, latest: 34622 },
       accounts: [{ id: 'sample1', nick: '본캐', otp: true, hasPw: true }, { id: 'sample2', nick: '부캐1', otp: true, hasPw: true },
                  { id: 'sample3', nick: '부캐2', otp: true, hasPw: true }, { id: 'sample4', nick: '예시 계정', otp: false, hasPw: true }] });
     reply({ type: 'log', text: '거상 트리오 준비 완료', level: 'ok' });
@@ -618,6 +641,8 @@ function demoHost(m) {
     });
     setTimeout(() => onMsg({ type: 'runDone', ok: m.slots.length, total: m.slots.length }), 3300 + m.slots.length * 1500);
   }
+  if (m.cmd === 'prelogin') { onMsg({ type: 'slot', slot: m.slot, state: 'otpSent', text: 'OTP 확인 중' });
+    setTimeout(() => { const ok = m.code !== '00000000'; onMsg({ type: 'slot', slot: m.slot, state: ok ? 'ready' : 'needOtp', text: ok ? 'OTP 확인 ✓' : 'OTP 입력 대기' }); onMsg({ type: 'verify', slot: m.slot, ok }); if (!ok) onMsg({ type: 'needOtp', slot: m.slot, reason: 'OTP 번호가 틀렸습니다' }); }, 1500); }
   if (m.cmd === 'homepage') reply({ type: 'toast', text: `${m.slot + 1}클라 홈페이지 창을 엽니다 (미리보기)`, level: 'info' });
 }
 

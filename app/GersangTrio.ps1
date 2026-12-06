@@ -194,6 +194,8 @@ function New-DefaultSettings {
         deleteAfter   = $true
         autoLaunch    = $true
         uiScale       = 1.0
+        followDisplay = $true
+        lastAccounts  = @('', '', '')
     }
 }
 
@@ -220,6 +222,8 @@ function Load-Settings {
         if ($null -ne $j.deleteAfter) { $s.deleteAfter = [bool]$j.deleteAfter }
         if ($null -ne $j.autoLaunch) { $s.autoLaunch = [bool]$j.autoLaunch }
         if ($null -ne $j.uiScale) { $s.uiScale = [double]$j.uiScale }
+        if ($null -ne $j.followDisplay) { $s.followDisplay = [bool]$j.followDisplay }
+        if ($j.lastAccounts) { $la = @($j.lastAccounts); $s.lastAccounts = @(0..2 | ForEach-Object { if ($_ -lt $la.Count -and $la[$_]) { [string]$la[$_] } else { '' } }) }
     } catch { Write-Log "설정 읽기 실패: $($_.Exception.Message)" }
     return $s
 }
@@ -276,6 +280,8 @@ function Send-State {
         deleteAfter = $script:Settings.deleteAfter
         autoLaunch = $script:Settings.autoLaunch
         uiScale = $script:Settings.uiScale
+        followDisplay = $script:Settings.followDisplay
+        lastAccounts = $script:Settings.lastAccounts
         accounts = $accs
         version = $script:Version
         starterOk = [bool](Get-StarterPath)
@@ -443,7 +449,7 @@ $script:Slots = @(0, 1, 2 | ForEach-Object {
     [pscustomobject]@{
         Index = $_; Wv = $null; Ready = $false
         State = 'idle'; Since = [datetime]::Now; StartAt = [datetime]::MaxValue; RetryAt = [datetime]::MaxValue
-        Account = $null; Otp = ''; Tries = 0; LoggedIn = $false; LoggedAs = ''
+        Account = $null; Otp = ''; Tries = 0; LoggedIn = $false; LoggedAs = ''; ReadyAt = [datetime]::MinValue; Pre = $false
         DialogArgs = $null; Deferral = $null
     }
 })
@@ -459,7 +465,7 @@ function Get-Slot($sender) {
 
 $StateText = @{
     idle = '대기'; queued = '접속 준비'; loggingOut = '연결 중'; submitted = '로그인 중'
-    needOtp = 'OTP 입력 대기'; otpSent = 'OTP 확인 중'; waitRetry = '5초 후 재시도'; ready = '로그인 완료'
+    needOtp = 'OTP 입력 대기'; otpSent = 'OTP 확인 중'; waitRetry = '5초 후 재시도'; ready = '로그인 완료'; verified = 'OTP 확인 완료'
     launching = '게임 실행 중'; launched = '접속 완료'; home = '홈페이지 로그인됨'; failed = '실패'; skipped = '건너뜀'
 }
 function Set-SlotState($slot, [string]$state, [string]$detail = '') {
@@ -468,6 +474,7 @@ function Set-SlotState($slot, [string]$state, [string]$detail = '') {
     $text = $StateText[$state]
     if ($detail) { $text = "$text - $detail" }
     Send-UI @{ type = 'slot'; slot = $slot.Index; state = $state; text = $text }
+    if ($state -eq 'failed' -and $slot.Pre) { Send-UI @{ type = 'verify'; slot = $slot.Index; ok = $false } }
     if ($state -eq 'failed') { Log ("[{0}클라] 실패: {1}" -f ($slot.Index + 1), $detail) 'err' }
 }
 
@@ -551,8 +558,11 @@ function On-Page($slot, $pg) {
         { $_ -eq 'submitted' -or $_ -eq 'otpSent' } {
             if ($pg.loggedIn) {
                 $slot.LoggedAs = $slot.Account.id
+                $slot.ReadyAt = [datetime]::Now
                 Set-SlotState $slot 'ready'
-                Log ("[{0}클라] {1} 로그인 완료" -f ($slot.Index + 1), $slot.Account.id) 'ok'
+                if ($slot.Pre) { Send-UI @{ type = 'slot'; slot = $slot.Index; state = 'ready'; text = 'OTP 확인 ✓' } }
+                Send-UI @{ type = 'verify'; slot = $slot.Index; ok = $true }
+                Log ("[{0}클라] {1} 로그인 완료{2}" -f ($slot.Index + 1), $slot.Account.id, $(if ($slot.Pre) { ' (OTP 확인됨)' } else { '' })) 'ok'
             }
             elseif ($pg.loginForm -and $url -match 'main/index\.gs') {
                 Set-SlotState $slot 'failed' '로그인되지 않았습니다 (아이디/비밀번호 확인)'
@@ -578,6 +588,7 @@ function On-Dialog($sender, $e) {
     }
     elseif ($msg -like '*인증번호가 다릅니다*') {
         $slot.Otp = ''
+        Send-UI @{ type = 'verify'; slot = $slot.Index; ok = $false }
         Ask-Otp $slot 'OTP 번호가 틀렸거나 시간이 지났습니다. 새 번호를 입력해주세요'
     }
     elseif ($msg -like '*아이디 또는 비밀번호*') {
@@ -612,6 +623,47 @@ function On-SlotInit($sender, $e) {
 # ─────────────────────────────────────────────────────────────
 #  한 번에 접속 : ① 3계정 동시 로그인(OTP 포함) → ② 순서대로 게임 실행
 # ─────────────────────────────────────────────────────────────
+$script:LastLoginStart = [datetime]::MinValue
+function Next-LoginStart {   # 여러 계정이 동시에 몰리지 않게 1.2초 간격
+    $t = [datetime]::Now
+    $min = $script:LastLoginStart.AddMilliseconds(1200)
+    if ($min -gt $t) { $t = $min }
+    $script:LastLoginStart = $t
+    return $t
+}
+$BusyStates = @('queued', 'loggingOut', 'submitted', 'otpSent', 'needOtp', 'waitRetry')
+
+function Prepare-Slot([int]$i, [string]$id) {
+    # 공통 검사 → 계정 객체 반환 (문제가 있으면 $null)
+    $sl = $script:Slots[$i]
+    $err = Test-ClientPath $i
+    if ($err) { Set-SlotState $sl 'failed' $err; return $null }
+    $acc = Find-Account $id
+    if (-not $acc -or -not $acc.pw) { Set-SlotState $sl 'failed' "계정 정보(비밀번호)가 없습니다: $id"; return $null }
+    if (-not $sl.Ready) { Set-SlotState $sl 'failed' '로그인 창이 아직 준비되지 않았습니다'; return $null }
+    return $acc
+}
+
+# OTP 8자리 입력 즉시 : 그 계정만 미리 로그인해서 OTP 가 맞는지 바로 확인
+function Start-PreLogin([int]$i, [string]$otp) {
+    $sl = $script:Slots[$i]
+    $otp = $otp -replace '\D', ''
+    $id = [string]$script:Settings.presets[$script:Settings.currentPreset].slots[$i]
+    if (-not $id) { return }
+    if ($BusyStates -contains $sl.State -and $sl.Account -and ($sl.Account.id -ieq $id)) {
+        $sl.Otp = $otp
+        if ($sl.State -eq 'needOtp' -and $otp.Length -eq 8) { Submit-Otp $sl }
+        return
+    }
+    if ($sl.State -eq 'ready' -and $sl.LoggedIn -and ($sl.LoggedAs -ieq $id)) { Send-UI @{ type = 'verify'; slot = $i; ok = $true }; return }   # 이미 확인됨
+    if ($script:Run -and $script:Run.Phase -ne 'done') { return }
+    $acc = Prepare-Slot $i $id
+    if (-not $acc) { Send-UI @{ type = 'verify'; slot = $i; ok = $false }; return }
+    $sl.Account = $acc; $sl.Otp = $otp; $sl.Tries = 0; $sl.Pre = $true
+    $sl.StartAt = Next-LoginStart
+    Set-SlotState $sl 'queued' 'OTP 확인 중'
+}
+
 function Start-Run($slotIdx, $otps, [bool]$loginOnly = $false) {
     if ($script:Run -and $script:Run.Phase -ne 'done') { Toast '이미 접속을 진행하고 있습니다.' 'warn'; return }
     $starter = Get-StarterPath
@@ -629,23 +681,78 @@ function Start-Run($slotIdx, $otps, [bool]$loginOnly = $false) {
         $id = [string]$preset.slots[$i]
         if (-not $id) { continue }
         if ($running[$i] -and -not $loginOnly) { Log ("[{0}클라] 이미 게임이 실행 중이라 건너뜁니다." -f ($i + 1)) 'warn'; continue }
-        $err = Test-ClientPath $i
-        if ($err) { Set-SlotState $sl 'failed' $err; continue }
-        $acc = Find-Account $id
-        if (-not $acc -or -not $acc.pw) { Set-SlotState $sl 'failed' "계정 정보(비밀번호)가 없습니다: $id"; continue }
-        if (-not $sl.Ready) { Set-SlotState $sl 'failed' '로그인 창이 아직 준비되지 않았습니다'; continue }
-        $sl.Account = $acc
-        $sl.Otp = if ($otps -and $i -lt @($otps).Count) { ([string]@($otps)[$i]) -replace '\D', '' } else { '' }
-        $sl.Tries = 0
+        $otp = if ($otps -and $i -lt @($otps).Count) { ([string]@($otps)[$i]) -replace '\D', '' } else { '' }
+        # ① 이미 OTP 확인(로그인)된 계정 → 로그인 생략 (20분 이내)
+        if (@('ready', 'launched', 'home') -contains $sl.State -and $sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and (([datetime]::Now - $sl.ReadyAt).TotalMinutes -lt 20)) {
+            $targets += $sl; continue
+        }
+        # ② 지금 확인 중인 계정 → 그대로 기다림
+        if ($BusyStates -contains $sl.State -and $sl.Account -and ($sl.Account.id -ieq $id)) {
+            if ($otp.Length -eq 8 -and -not $sl.Otp) { $sl.Otp = $otp }
+            $targets += $sl; continue
+        }
+        # ③ 새로 로그인
+        $acc = Prepare-Slot $i $id
+        if (-not $acc) { continue }
+        $sl.Account = $acc; $sl.Otp = $otp; $sl.Tries = 0; $sl.Pre = $false
+        $sl.StartAt = Next-LoginStart
+        Set-SlotState $sl 'queued'
         $targets += $sl
     }
     if ($targets.Count -eq 0) { Log '접속할 계정이 없습니다. (계정 선택·경로·실행 상태를 확인해주세요)' 'warn'; Send-UI @{ type = 'runDone' }; return }
 
-    $k = 0
-    foreach ($sl in $targets) { $sl.StartAt = [datetime]::Now.AddMilliseconds(1200 * $k); Set-SlotState $sl 'queued'; $k++ }
+    if (-not $loginOnly) { Sync-DisplayProfiles $targets }   # 계정별 화면 설정 적용
     $script:Run = @{ Phase = 'login'; LoginOnly = $loginOnly; Slots = $targets; Queue = $null; Current = $null; NextAt = [datetime]::MinValue; WaitPortSince = $null }
     Log ("접속 시작: {0}" -f (($targets | ForEach-Object { "$($_.Index + 1)클라($($_.Account.id))" }) -join ', ')) 'info'
     Send-UI @{ type = 'runStart' }
+}
+
+# ─────────────────────────────────────────────────────────────
+#  계정별 화면 설정 : 클라마다 따로 쓰는 Assets\Config 폴더를 계정별로 보관했다가
+#  그 계정이 실행되는 클라에 넣어줌 → 1·2·3클라에 계정 순서를 바꿔도 화면 설정이 계정을 따라감
+#  ① 대상 클라들의 현재 설정을 '마지막으로 그 클라를 쓴 계정'에 먼저 모두 저장
+#  ② 그 다음 각 클라에 이번에 실행할 계정의 설정을 넣음 (저장을 먼저 끝내야 서로 바꿔도 안전)
+# ─────────────────────────────────────────────────────────────
+$ProfileDir = Join-Path $DataDir 'profiles'
+function Get-ConfigDir([int]$i) { Join-Path $script:Settings.clientPaths[$i] 'Assets\Config' }
+function Get-ProfileConfig([string]$id) { Join-Path (Join-Path $ProfileDir ($id.ToLower() -replace '[\\/:*?"<>|]', '_')) 'Config' }
+function Mirror-Dir([string]$src, [string]$dst) {
+    # dst 를 src 와 똑같이 (링크 폴더는 건드리지 않음)
+    [void][IO.Directory]::CreateDirectory($dst)
+    $srcFiles = @{}
+    foreach ($f in [IO.Directory]::GetFiles($src)) { $n = [IO.Path]::GetFileName($f); $srcFiles[$n.ToLower()] = 1; [IO.File]::Copy($f, (Join-Path $dst $n), $true) }
+    foreach ($f in [IO.Directory]::GetFiles($dst)) { if (-not $srcFiles.ContainsKey([IO.Path]::GetFileName($f).ToLower())) { [IO.File]::Delete($f) } }
+    foreach ($d in [IO.Directory]::GetDirectories($src)) { Mirror-Dir $d (Join-Path $dst ([IO.Path]::GetFileName($d))) }
+}
+function Sync-DisplayProfiles($targets) {
+    if (-not $script:Settings.followDisplay) { return }
+    $last = $script:Settings.lastAccounts
+    $plan = @()
+    foreach ($sl in $targets) {
+        $i = $sl.Index; $cfg = Get-ConfigDir $i
+        if (-not [IO.Directory]::Exists($cfg) -or (([IO.File]::GetAttributes($cfg) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { continue }
+        $plan += @{ I = $i; Cfg = $cfg; Prev = [string]$last[$i]; Next = [string]$sl.Account.id }
+    }
+    # ① 저장
+    foreach ($p in $plan) {
+        if (-not $p.Prev) { continue }
+        try { Mirror-Dir $p.Cfg (Get-ProfileConfig $p.Prev) } catch { Log ("[{0}클라] 화면 설정 저장 실패: {1}" -f ($p.I + 1), $_.Exception.Message) 'warn' }
+    }
+    # ② 적용
+    foreach ($p in $plan) {
+        $prof = Get-ProfileConfig $p.Next
+        try {
+            if ([IO.Directory]::Exists($prof)) {
+                if ($p.Prev -ine $p.Next) { Mirror-Dir $prof $p.Cfg; Log ("[{0}클라] {1} 계정의 화면 설정 적용" -f ($p.I + 1), $p.Next) }
+            } else {
+                Mirror-Dir $p.Cfg $prof   # 처음 보는 계정: 지금 이 클라 설정을 그 계정의 설정으로 등록
+                Log ("[{0}클라] {1} 계정 화면 설정 처음 등록 (현재 {0}클라 설정 기준)" -f ($p.I + 1), $p.Next)
+            }
+            $last[$p.I] = $p.Next
+        } catch { Log ("[{0}클라] 화면 설정 적용 실패: {1}" -f ($p.I + 1), $_.Exception.Message) 'warn' }
+    }
+    $script:Settings.lastAccounts = $last
+    Save-Settings
 }
 
 function Test-Port1818 {
@@ -667,12 +774,9 @@ function Launch-Slot($slot) {
     $script:Run.Current = @{ Slot = $slot; Proc = $proc; T0 = [datetime]::Now; SeenAt = $null }
 }
 
-function Tick-Run {
-    $r = $script:Run
-    if (-not $r -or $r.Phase -eq 'done') { return }
+function Tick-Slots {
     $now = [datetime]::Now
-
-    foreach ($sl in $r.Slots) {
+    foreach ($sl in $script:Slots) {
         switch ($sl.State) {
             'queued' {
                 if ($now -ge $sl.StartAt) { $sl.LoggedAs = ''; Set-SlotState $sl 'loggingOut'; $sl.Wv.CoreWebView2.Navigate($UrlLogout) }
@@ -681,10 +785,16 @@ function Tick-Run {
                 if ($now -ge $sl.RetryAt) { $sl.RetryAt = [datetime]::MaxValue; Set-SlotState $sl 'loggingOut'; $sl.Wv.CoreWebView2.Navigate($UrlMain) }
             }
             { @('loggingOut', 'submitted', 'otpSent') -contains $_ } {
-                if (($now - $sl.Since).TotalSeconds -gt 45) { Set-SlotState $sl 'failed' '홈페이지 응답 시간 초과' }
+                if (($now - $sl.Since).TotalSeconds -gt 45) { Set-SlotState $sl 'failed' '홈페이지 응답 시간 초과'; Send-UI @{ type = 'verify'; slot = $sl.Index; ok = $false } }
             }
         }
     }
+}
+
+function Tick-Run {
+    $r = $script:Run
+    if (-not $r -or $r.Phase -eq 'done') { return }
+    $now = [datetime]::Now
 
     if ($r.Phase -eq 'login') {
         $pending = @($r.Slots | Where-Object { @('ready', 'failed', 'skipped') -notcontains $_.State })
@@ -781,7 +891,7 @@ function Open-Homepage([int]$i, [string]$otp) {
 function Stop-Run {
     if (-not $script:Run) { return }
     foreach ($sl in $script:Run.Slots) {
-        if (@('queued', 'loggingOut', 'submitted', 'needOtp', 'otpSent', 'waitRetry', 'ready') -contains $sl.State) { Set-SlotState $sl 'skipped' }
+        if ($BusyStates -contains $sl.State) { Set-SlotState $sl 'skipped' }
     }
     if ($script:Run.Queue) { $script:Run.Queue.Clear() }
     Log '접속을 중단했습니다.' 'warn'
@@ -852,7 +962,11 @@ function On-UiMessage($m) {
             Save-Settings; Send-State; $script:RunningPrev = ''
             if ($script:Settings.clientPaths[0]) { Start-Worker 'version' }
         }
-        'saveOptions' { $script:Settings.deleteAfter = [bool]$m.deleteAfter; $script:Settings.autoLaunch = [bool]$m.autoLaunch; Save-Settings }
+        'saveOptions' {
+            if ($null -ne $m.deleteAfter) { $script:Settings.deleteAfter = [bool]$m.deleteAfter }
+            if ($null -ne $m.followDisplay) { $script:Settings.followDisplay = [bool]$m.followDisplay }
+            Save-Settings
+        }
         'saveAccount' {
             $id = ([string]$m.id).Trim()
             if (-not $id) { Toast '아이디를 입력해주세요.' 'warn'; return }
@@ -923,6 +1037,7 @@ function On-UiMessage($m) {
         'patch' { Start-Worker 'patch' ([bool]$m.force) }
         'rebuild' { Start-Worker 'rebuild' }
         'run' { Start-Run $m.slots $m.otps }
+        'prelogin' { Start-PreLogin ([int]$m.slot) ([string]$m.code) }
         'otp' {
             $sl = $script:Slots[[int]$m.slot]
             $sl.Otp = ([string]$m.code) -replace '\D', ''
@@ -1017,6 +1132,7 @@ $Timer.Interval = 200
 $script:TickCount = 0
 $Timer.add_Tick({
     try {
+        Tick-Slots
         if ($script:Run -and $script:Run.Phase -ne 'done') { Tick-Run }
         if ($script:Job) { Tick-Job }
         $script:TickCount++
