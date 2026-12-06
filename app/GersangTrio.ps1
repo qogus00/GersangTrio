@@ -193,6 +193,7 @@ function New-DefaultSettings {
         currentPreset = 0
         deleteAfter   = $true
         autoLaunch    = $true
+        uiScale       = 1.0
     }
 }
 
@@ -218,6 +219,7 @@ function Load-Settings {
         if ($null -ne $j.currentPreset) { $s.currentPreset = [int]$j.currentPreset }
         if ($null -ne $j.deleteAfter) { $s.deleteAfter = [bool]$j.deleteAfter }
         if ($null -ne $j.autoLaunch) { $s.autoLaunch = [bool]$j.autoLaunch }
+        if ($null -ne $j.uiScale) { $s.uiScale = [double]$j.uiScale }
     } catch { Write-Log "설정 읽기 실패: $($_.Exception.Message)" }
     return $s
 }
@@ -273,6 +275,7 @@ function Send-State {
         currentPreset = $script:Settings.currentPreset
         deleteAfter = $script:Settings.deleteAfter
         autoLaunch = $script:Settings.autoLaunch
+        uiScale = $script:Settings.uiScale
         accounts = $accs
         version = $script:Version
         starterOk = [bool](Get-StarterPath)
@@ -408,11 +411,22 @@ function Test-ClientPath([int]$i) {
 }
 
 $script:RunningPrev = ''
+$script:PidDir = @{}
 function Get-RunningSlots {
     $res = @($false, $false, $false)
     try {
-        foreach ($pr in @(Get-Process -Name Gersang -ErrorAction SilentlyContinue)) {
-            $dir = ''; try { $dir = (Split-Path -Parent $pr.Path).TrimEnd('\') } catch { continue }
+        $procs = [Diagnostics.Process]::GetProcessesByName('Gersang')
+        if ($procs.Length -eq 0) { $script:PidDir.Clear(); return $res }
+        foreach ($pr in $procs) {
+            $dir = $script:PidDir[$pr.Id]
+            if ($null -eq $dir) {
+                $dir = ''; try { $dir = [IO.Path]::GetDirectoryName($pr.MainModule.FileName).TrimEnd('\') } catch { }
+                if (-not $dir) {   # 보안 모듈로 접근이 막히면 WMI 로 1회 조회 (PID 별 캐시)
+                    try { $ep = (Get-CimInstance Win32_Process -Filter "ProcessId=$($pr.Id)").ExecutablePath; if ($ep) { $dir = [IO.Path]::GetDirectoryName($ep).TrimEnd('\') } } catch { }
+                }
+                $script:PidDir[$pr.Id] = $dir
+            }
+            if (-not $dir) { continue }
             for ($i = 0; $i -lt 3; $i++) {
                 $cp = $script:Settings.clientPaths[$i]
                 if ($cp -and ($dir -ieq $cp)) { $res[$i] = $true }
@@ -723,6 +737,18 @@ function Tick-Run {
     }
 }
 
+function Apply-Scale([double]$sc) {
+    if ($sc -lt 0.8 -or $sc -gt 2.0) { $sc = 1.0 }
+    try { $script:UiWv.ZoomFactor = $sc } catch { }
+    $wa = [Windows.Forms.Screen]::FromControl($script:Form).WorkingArea
+    $w = [Math]::Min([int](510 * $script:Dpi * $sc), $wa.Width - 20)
+    $h = [Math]::Min([int](290 * $script:Dpi * $sc), $wa.Height - 40)
+    $script:Form.MinimumSize = New-Object Drawing.Size([int](460 * $script:Dpi * $sc * 0.9), [int](260 * $script:Dpi * $sc * 0.9))
+    $script:Form.ClientSize = New-Object Drawing.Size($w, $h)
+    if ($script:Form.Right -gt $wa.Right) { $script:Form.Left = [Math]::Max($wa.Left, $wa.Right - $script:Form.Width) }
+    if ($script:Form.Bottom -gt $wa.Bottom) { $script:Form.Top = [Math]::Max($wa.Top, $wa.Bottom - $script:Form.Height) }
+}
+
 function Show-SessionWindow([int]$only = -1) {
     $f = $script:SessionForm; $t = $script:SessionTable
     for ($i = 0; $i -lt 3; $i++) {
@@ -789,7 +815,8 @@ function Tick-Job {
     if (-not $j) { return }
     $st = $j.Status
     while ($j.LogIdx -lt $st.Log.Count) { $line = $st.Log[$j.LogIdx]; $j.LogIdx++; if ($j.Mode -ne 'version') { Log $line } else { Write-Log $line } }
-    Send-UI @{ type = 'job'; mode = $j.Mode; pct = $st.Pct; text = $st.Text; busy = $true }
+    $sig = "$($st.Pct)|$($st.Text)"
+    if ($sig -ne $j.LastSig) { $j.LastSig = $sig; Send-UI @{ type = 'job'; mode = $j.Mode; pct = $st.Pct; text = $st.Text; busy = $true } }
     if (-not $st.Done) { return }
     try { [void]$j.PS.EndInvoke($j.Handle) } catch { }
     $j.PS.Dispose(); $j.RS.Dispose()
@@ -806,7 +833,7 @@ function Tick-Job {
 # ─────────────────────────────────────────────────────────────
 function On-UiMessage($m) {
     switch ([string]$m.cmd) {
-        'init' { $script:UiReady = $true; Send-State
+        'init' { $script:UiReady = $true; Apply-Scale $script:Settings.uiScale; Send-State
             $uf = Join-Path $DataDir 'updated.txt'
             if (Test-Path $uf) { Log "새 버전으로 자동 업데이트되었습니다 ($([IO.File]::ReadAllText($uf)))" 'ok'; Remove-Item $uf -Force }
             $script:RunningPrev = ''; if ($script:Settings.clientPaths[0]) { Start-Worker 'version' } }
@@ -891,6 +918,7 @@ function On-UiMessage($m) {
             if ($cur -and (Test-Path $cur)) { $dlg.SelectedPath = $cur }
             if ($dlg.ShowDialog($script:Form) -eq 'OK') { Send-UI @{ type = 'folder'; slot = [int]$m.slot; path = $dlg.SelectedPath } }
         }
+        'setScale' { $script:Settings.uiScale = [double]$m.scale; Apply-Scale $script:Settings.uiScale; Save-Settings }
         'checkVersion' { Start-Worker 'version' }
         'patch' { Start-Worker 'patch' ([bool]$m.force) }
         'rebuild' { Start-Worker 'rebuild' }
@@ -985,14 +1013,14 @@ foreach ($sl in $script:Slots) {
 
 # 주기 작업 (로그인/실행 진행, 패치 진행, 실행 중 클라 표시)
 $Timer = New-Object Windows.Forms.Timer
-$Timer.Interval = 400
+$Timer.Interval = 200
 $script:TickCount = 0
 $Timer.add_Tick({
     try {
-        Tick-Run
-        Tick-Job
+        if ($script:Run -and $script:Run.Phase -ne 'done') { Tick-Run }
+        if ($script:Job) { Tick-Job }
         $script:TickCount++
-        if ($script:UiReady -and ($script:TickCount % 5 -eq 0)) {
+        if ($script:UiReady -and ($script:TickCount % 10 -eq 0)) {   # 2초마다 실행 중 클라 확인
             $rs = Get-RunningSlots
             $sig = ($rs -join ',')
             if ($sig -ne $script:RunningPrev) { $script:RunningPrev = $sig; Send-UI @{ type = 'running'; slots = $rs } }
