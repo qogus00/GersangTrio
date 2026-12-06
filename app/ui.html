@@ -185,7 +185,7 @@ table.acc{font-size:9.6px}table.acc th{font-size:9.2px}table.acc td{padding:3px 
 <div class="demo" id="demo">미리보기 모드 (실제 동작은 '거상트리오 실행.bat' 으로)</div>
 <div class="app">
   <header>
-    <div class="logo"><div class="mark">巨</div><div><h1>거상 트리오 <span id="appVer" style="font-size:10.5px;color:var(--dim);font-weight:400"></span></h1><small>3계정 한 번에 접속 · 본클라 패치 → 다클라 자동 반영</small></div></div>
+    <div class="logo"><div class="mark">巨</div><div><h1>거상 트리오 <span id="appVer" style="font-size:9.5px;color:var(--gold2);font-weight:400;background:#2b2516;border:1px solid #4a3c1c;border-radius:999px;padding:0 6px;margin-left:4px;vertical-align:1px"></span></h1><small>3계정 한 번에 접속 · 본클라 패치 → 다클라 자동 반영</small></div></div>
     <div class="spacer"></div>
     <div class="chip" id="verChip"><span class="dot"></span><span id="verText">버전 확인 중…</span></div>
     <button class="btn gold" id="btnPatch" style="display:none">패치</button>
@@ -217,7 +217,7 @@ table.acc{font-size:9.6px}table.acc th{font-size:9.2px}table.acc td{padding:3px 
   <div class="box">
     <h2>설정</h2>
     <div class="tabs" id="setTabs">
-      <button data-p="pAcc" class="on">계정</button><button data-p="pPath">클라 경로</button><button data-p="pPatch">패치 · 기타</button>
+      <button data-p="pAcc" class="on">계정</button><button data-p="pBackup">내 설정 저장·불러오기</button><button data-p="pPath">클라 경로</button><button data-p="pPatch">패치 · 기타</button>
     </div>
     <div class="body">
       <div class="pane on" id="pAcc">
@@ -233,6 +233,17 @@ table.acc{font-size:9.6px}table.acc th{font-size:9.2px}table.acc td{padding:3px 
           <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" id="fOtp" checked> 휴대폰 OTP 사용 계정</label></div>
         </div>
         <div style="display:flex;gap:8px"><button class="btn gold" id="btnAccSave">계정 저장</button><button class="btn" id="btnAccReset">새로 입력</button></div>
+      </div>
+
+      <div class="pane" id="pBackup">
+        <div class="note">입력해 둔 <b>계정·비밀번호·클라 경로·프리셋</b>을 설정 파일(.trio) 하나로 PC에 저장해 두고,
+          나중에(재설치·다른 PC·아내 PC) 불러오면 계정 정보가 그대로 자동 입력됩니다.<br>
+          파일은 <b>백업 비밀번호</b>로 암호화되므로, 불러올 때 같은 비밀번호가 필요합니다. 잊으면 열 수 없습니다.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn gold" id="btnExport">내 설정 파일로 저장</button>
+          <button class="btn" id="btnImportTrio">설정 파일 불러오기</button>
+        </div>
+        <div class="note" style="margin-top:12px">불러오면 같은 아이디는 새 정보로 바뀌고, 없는 아이디는 추가됩니다. 클라 경로와 프리셋은 파일 내용으로 바뀝니다.</div>
       </div>
 
       <div class="pane" id="pPath">
@@ -269,6 +280,19 @@ table.acc{font-size:9.6px}table.acc th{font-size:9.2px}table.acc td{padding:3px 
   </div>
 </div>
 
+<!-- 백업 비밀번호 -->
+<div class="modal" id="mPass">
+  <div class="box small">
+    <h2 id="pTitle">백업 비밀번호</h2>
+    <div class="body">
+      <div class="field"><label id="pLabel">백업 비밀번호 (4자 이상)</label><input class="inp" id="pPass1" type="password" autocomplete="new-password"></div>
+      <div class="field" id="pRow2"><label>한 번 더 입력</label><input class="inp" id="pPass2" type="password" autocomplete="new-password"></div>
+      <div id="pErr" style="color:#f0a49d;font-size:10px;min-height:12px"></div>
+    </div>
+    <div class="foot"><button class="btn" id="pCancel">취소</button><button class="btn gold" id="pOk">다음 (파일 선택)</button></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -290,7 +314,7 @@ function onMsg(m) {
       Object.assign(S, { accounts: m.accounts || [], presets: m.presets || [], currentPreset: m.currentPreset || 0,
         clientPaths: m.clientPaths || ['', '', ''], version: m.version || {}, starterOk: m.starterOk });
       $('#optDelete').checked = !!m.deleteAfter;
-      $('#appVer').textContent = m.appVersion ? 'v' + m.appVersion : '';
+      if (m.appVersion) $('#appVer').textContent = 'v' + m.appVersion;
       renderAll(); break;
     case 'log': addLog(m.text, m.level, m.time); break;
     case 'toast': toast(m.text, m.level); break;
@@ -517,6 +541,25 @@ $('#btnSettings').onclick = () => { editAcc(null); $('#mSettings').classList.add
 $$('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).classList.remove('show'));
 $$('#setTabs button').forEach(b => b.onclick = () => { $$('#setTabs button').forEach(x => x.classList.toggle('on', x === b)); $$('.pane').forEach(p => p.classList.toggle('on', p.id === b.dataset.p)); });
 $('#btnImport').onclick = () => send({ cmd: 'importStation' });
+function askPass(confirmTwice) {
+  return new Promise(res => {
+    $('#pTitle').textContent = confirmTwice ? '내 설정 저장 - 백업 비밀번호 정하기' : '설정 불러오기 - 백업 비밀번호';
+    $('#pRow2').style.display = confirmTwice ? '' : 'none';
+    $('#pPass1').value = $('#pPass2').value = ''; $('#pErr').textContent = '';
+    $('#mPass').classList.add('show'); setTimeout(() => $('#pPass1').focus(), 50);
+    const close = v => { $('#mPass').classList.remove('show'); $('#pOk').onclick = $('#pCancel').onclick = $('#pPass1').onkeydown = $('#pPass2').onkeydown = null; res(v); };
+    const ok = () => {
+      const a = $('#pPass1').value, b = $('#pPass2').value;
+      if (a.length < 4) { $('#pErr').textContent = '4자 이상 입력해주세요.'; return; }
+      if (confirmTwice && a !== b) { $('#pErr').textContent = '두 비밀번호가 다릅니다.'; return; }
+      close(a);
+    };
+    $('#pOk').onclick = ok; $('#pCancel').onclick = () => close(null);
+    $('#pPass1').onkeydown = $('#pPass2').onkeydown = e => { if (e.key === 'Enter') ok(); };
+  });
+}
+$('#btnExport').onclick = () => askPass(true).then(p => { if (p) send({ cmd: 'exportBackup', pass: p }); });
+$('#btnImportTrio').onclick = () => askPass(false).then(p => { if (p) send({ cmd: 'importBackup', pass: p }); });
 $('#btnAccReset').onclick = () => editAcc(null);
 $('#btnAccSave').onclick = () => {
   send({ cmd: 'saveAccount', originalId: S.editing, id: $('#fId').value.trim(), pw: $('#fPw').value, nick: $('#fNick').value.trim(), otp: $('#fOtp').checked });
@@ -525,7 +568,7 @@ $('#btnAccSave').onclick = () => {
 $$('[data-pick]').forEach(b => b.onclick = () => send({ cmd: 'pickFolder', slot: +b.dataset.pick }));
 $('#btnPathSave').onclick = () => send({ cmd: 'savePaths', clientPaths: [0, 1, 2].map(i => $(`#path${i}`).value.trim()) });
 $('#optDelete').onchange = () => send({ cmd: 'saveOptions', deleteAfter: $('#optDelete').checked, autoLaunch: true });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('.modal.show').forEach(m => { if (m.id !== 'mConfirm') m.classList.remove('show'); }); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('.modal.show').forEach(m => { if (m.id !== 'mConfirm' && m.id !== 'mPass') m.classList.remove('show'); }); });
 
 /* ── 미리보기용 가짜 호스트 (실제 프로그램에서는 사용 안 함) ── */
 function demoHost(m) {
@@ -534,7 +577,7 @@ function demoHost(m) {
     $('#demo').style.display = 'block';
     reply({ type: 'state', clientPaths: ['D:\\AKInteractive\\Gersang', 'D:\\AKInteractive\\Gersang2', 'D:\\AKInteractive\\Gersang3'],
       presets: [{ name: '프리셋 1', slots: ['sample1', 'sample2', 'sample3'] }, { name: '프리셋 2', slots: ['sample4', '', ''] }, { name: '프리셋 3', slots: ['', '', ''] }, { name: '프리셋 4', slots: ['', '', ''] }],
-      currentPreset: 0, deleteAfter: true, starterOk: true, version: { current: 34621, latest: 34622 },
+      currentPreset: 0, deleteAfter: true, starterOk: true, appVersion: '1.2.1', version: { current: 34621, latest: 34622 },
       accounts: [{ id: 'sample1', nick: '본캐', otp: true, hasPw: true }, { id: 'sample2', nick: '부캐1', otp: true, hasPw: true },
                  { id: 'sample3', nick: '부캐2', otp: true, hasPw: true }, { id: 'sample4', nick: '예시 계정', otp: false, hasPw: true }] });
     reply({ type: 'log', text: '거상 트리오 준비 완료', level: 'ok' });
@@ -551,6 +594,8 @@ function demoHost(m) {
   if (m.cmd === 'homepage') reply({ type: 'toast', text: `${m.slot + 1}클라 홈페이지 창을 엽니다 (미리보기)`, level: 'info' });
 }
 
+// 제목 옆 버전 표시 (version.txt 직접 읽기 → 실패 시 호스트 정보 사용)
+fetch('version.txt', { cache: 'no-store' }).then(r => r.ok ? r.text() : '').then(t => { t = (t || '').trim(); if (t) $('#appVer').textContent = 'v' + t; }).catch(() => {});
 send({ cmd: 'init' });
 })();
 </script>

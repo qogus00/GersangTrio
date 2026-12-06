@@ -320,6 +320,82 @@ function Import-StationConfig([string]$path) {
 }
 
 # ─────────────────────────────────────────────────────────────
+#  내 설정 백업 파일 (.trio) - 계정·비밀번호·클라 경로·프리셋을 한 파일로
+#  백업 비밀번호로 AES-256 암호화 → 다른 PC·다른 Windows 계정에서도 불러오기 가능
+# ─────────────────────────────────────────────────────────────
+function Get-BackupKeys([string]$pass, [byte[]]$salt) {
+    $kdf = New-Object Security.Cryptography.Rfc2898DeriveBytes -ArgumentList $pass, $salt, 200000
+    $k = $kdf.GetBytes(32); $m = $kdf.GetBytes(32); $kdf.Dispose()
+    return @{ Key = $k; Mac = $m }
+}
+function Get-Hmac([byte[]]$key, [byte[]]$data) {
+    $h = New-Object Security.Cryptography.HMACSHA256 -ArgumentList (, $key)
+    try { return $h.ComputeHash($data) } finally { $h.Dispose() }
+}
+
+function Export-Backup([string]$path, [string]$pass) {
+    $bad = 0
+    $accs = @(foreach ($a in $script:Settings.accounts) {
+        $pw = ''; try { if ($a.pw) { $pw = Unprotect-Text $a.pw } } catch { $bad++ }
+        @{ id = $a.id; nick = $a.nick; otp = [bool]$a.otp; pw = $pw }
+    })
+    $payload = @{ format = 'GersangTrioBackup'; v = 1; created = (Get-Date).ToString('yyyy-MM-dd HH:mm'); accounts = $accs
+        clientPaths = $script:Settings.clientPaths; presets = $script:Settings.presets; currentPreset = $script:Settings.currentPreset
+        deleteAfter = $script:Settings.deleteAfter }
+    $plain = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $payload -Depth 8 -Compress))
+    $salt = New-Object byte[] 16; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($salt)
+    $keys = Get-BackupKeys $pass $salt
+    $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = $keys.Key; $aes.GenerateIV()
+    $enc = $aes.CreateEncryptor(); $ct = $enc.TransformFinalBlock($plain, 0, $plain.Length); $iv = $aes.IV; $aes.Dispose()
+    [Array]::Clear($plain, 0, $plain.Length)
+    $mac = Get-Hmac $keys.Mac ([byte[]]($salt + $iv + $ct))
+    $file = @{ format = 'GersangTrioBackup'; v = 1; created = $payload.created; accounts = $accs.Count
+        salt = [Convert]::ToBase64String($salt); iv = [Convert]::ToBase64String($iv); data = [Convert]::ToBase64String($ct); mac = [Convert]::ToBase64String($mac) }
+    [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $file -Depth 3), (New-Object Text.UTF8Encoding($false)))
+    $msg = "내 설정을 저장했습니다: $path (계정 $($accs.Count)개)"
+    if ($bad) { $msg += " / 비밀번호 $bad개는 이 PC에서 풀 수 없어 빈 값으로 저장됨" }
+    Log $msg 'ok'; Toast '설정 파일을 저장했습니다.' 'ok'
+}
+
+function Import-Backup([string]$path, [string]$pass) {
+    $f = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    if ($f.format -ne 'GersangTrioBackup') { throw '거상 트리오 설정 파일이 아닙니다' }
+    $salt = [Convert]::FromBase64String($f.salt); $iv = [Convert]::FromBase64String($f.iv); $ct = [Convert]::FromBase64String($f.data)
+    $keys = Get-BackupKeys $pass $salt
+    $mac = Get-Hmac $keys.Mac ([byte[]]($salt + $iv + $ct))
+    if ([Convert]::ToBase64String($mac) -ne [string]$f.mac) { throw '백업 비밀번호가 맞지 않습니다' }
+    $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = $keys.Key; $aes.IV = $iv
+    $dec = $aes.CreateDecryptor(); $plain = $dec.TransformFinalBlock($ct, 0, $ct.Length); $aes.Dispose()
+    $j = [Text.Encoding]::UTF8.GetString($plain) | ConvertFrom-Json
+    [Array]::Clear($plain, 0, $plain.Length)
+    $n = 0
+    foreach ($a in @($j.accounts)) {
+        if (-not $a -or -not $a.id) { continue }
+        $enc = $(if ($a.pw) { Protect-Text ([string]$a.pw) } else { '' })
+        $exist = Find-Account ([string]$a.id)
+        if ($exist) { if ($enc) { $exist.pw = $enc }; $exist.nick = [string]$a.nick; $exist.otp = [bool]$a.otp }
+        else { [void]$script:Settings.accounts.Add(@{ id = [string]$a.id; pw = $enc; nick = [string]$a.nick; otp = [bool]$a.otp }) }
+        $n++
+    }
+    $cp = @($j.clientPaths)
+    for ($i = 0; $i -lt 3; $i++) { if ($i -lt $cp.Count -and $cp[$i]) { $script:Settings.clientPaths[$i] = Get-FullPath ([string]$cp[$i]) } }
+    if ($j.presets) {
+        $ps = @($j.presets)
+        for ($i = 0; $i -lt 4 -and $i -lt $ps.Count; $i++) {
+            $sl = @($ps[$i].slots)
+            $script:Settings.presets[$i] = @{ name = [string]$ps[$i].name; slots = @(0..2 | ForEach-Object { if ($_ -lt $sl.Count -and $sl[$_]) { [string]$sl[$_] } else { '' } }) }
+        }
+    }
+    if ($null -ne $j.currentPreset) { $script:Settings.currentPreset = [int]$j.currentPreset }
+    if ($null -ne $j.deleteAfter) { $script:Settings.deleteAfter = [bool]$j.deleteAfter }
+    Save-Settings
+    Log "설정 파일을 불러왔습니다 (계정 $n개, $($f.created) 저장본)" 'ok'
+    Toast '설정을 불러왔습니다.' 'ok'
+    Send-State; $script:RunningPrev = ''
+    if ($script:Settings.clientPaths[0]) { Start-Worker 'version' }
+}
+
+# ─────────────────────────────────────────────────────────────
 #  클라이언트 경로 검사 / 실행 중인 클라 확인
 # ─────────────────────────────────────────────────────────────
 function Test-ClientPath([int]$i) {
@@ -789,6 +865,23 @@ function On-UiMessage($m) {
             $dlg.Filter = '거상스테이션 설정 (GersangStation.dll.config)|GersangStation.dll.config;*.config|모든 파일|*.*'
             if ($dlg.ShowDialog($script:Form) -eq 'OK') {
                 try { Import-StationConfig $dlg.FileName } catch { Log "가져오기 실패: $($_.Exception.Message)" 'err' }
+            }
+        }
+        'exportBackup' {
+            $dlg = New-Object Windows.Forms.SaveFileDialog
+            $dlg.Title = '내 설정 저장'; $dlg.Filter = '거상 트리오 설정 (*.trio)|*.trio'
+            $dlg.FileName = "거상트리오_설정_$((Get-Date).ToString('yyyyMMdd')).trio"
+            $dlg.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
+            if ($dlg.ShowDialog($script:Form) -eq 'OK') {
+                try { Export-Backup $dlg.FileName ([string]$m.pass) } catch { Log "설정 저장 실패: $($_.Exception.Message)" 'err'; Toast '설정 저장 실패' 'err' }
+            }
+        }
+        'importBackup' {
+            $dlg = New-Object Windows.Forms.OpenFileDialog
+            $dlg.Title = '내 설정 불러오기'; $dlg.Filter = '거상 트리오 설정 (*.trio)|*.trio|모든 파일|*.*'
+            $dlg.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
+            if ($dlg.ShowDialog($script:Form) -eq 'OK') {
+                try { Import-Backup $dlg.FileName ([string]$m.pass) } catch { Log "설정 불러오기 실패: $($_.Exception.Message)" 'err'; Toast "불러오기 실패: $($_.Exception.Message)" 'err' }
             }
         }
         'pickFolder' {
