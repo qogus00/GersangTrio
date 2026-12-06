@@ -6,13 +6,16 @@ OTP 3개를 먼저 입력해 두면 버튼 한 번으로 3계정이 동시에 �
 
 ## 설치 (처음 한 번)
 
-1. **[여기를 눌러 최신 버전 받기 (ZIP)](https://github.com/qogus00/GersangTrio/archive/refs/heads/main.zip)**
-2. 받은 ZIP 파일을 원하는 곳에 압축 해제합니다. (예: `D:\GersangTrio`)
-   - 바탕화면이나 다운로드 폴더보다는 고정된 폴더를 권장합니다. 바로가기가 이 위치를 가리킵니다.
-3. 폴더 안의 **`거상트리오 실행.bat`** 을 더블클릭 → "관리자 권한 허용" 창에서 **[예]**
-4. 바탕화면에 **거상 트리오** 아이콘이 생깁니다. 다음부터는 이 아이콘으로 실행하세요.
+1. **[여기를 눌러 설치 파일 받기 (GersangTrio_Setup.exe)](https://github.com/qogus00/GersangTrio/releases/latest/download/GersangTrio_Setup.exe)**
+2. 받은 파일을 실행하고, 설치할 폴더를 고릅니다. (기본: `AppData\Local\GersangTrio`, 원하면 `D:\GersangTrio` 등으로 변경)
+3. 설치가 끝나면 바탕화면과 시작 메뉴에 **거상 트리오** 아이콘이 생깁니다. 이 아이콘으로 실행하세요.
+   - 실행할 때 "관리자 권한 허용" 창이 뜨면 **[예]** 를 누르세요.
 
 > Windows가 "PC 보호" 창을 띄우면 **추가 정보 → 실행** 을 누르세요.
+
+- 제거: Windows 설정 → 앱 → **거상 트리오**, 또는 시작 메뉴의 **거상 트리오 제거**
+  (제거할 때 계정·비밀번호·설정을 남길지 물어봅니다)
+- 설치 프로그램 없이 쓰려면: [ZIP 받기](https://github.com/qogus00/GersangTrio/archive/refs/heads/main.zip) → 압축을 풀고 `거상트리오 실행.bat` 실행 (첫 실행 때 바탕화면 아이콘 생성)
 
 ## 업데이트
 
