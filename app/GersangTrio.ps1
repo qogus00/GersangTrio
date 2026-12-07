@@ -12,27 +12,6 @@ $SettingsFile = Join-Path $DataDir 'settings.json'
 $LogFile = Join-Path $DataDir 'trio.log'
 [void][IO.Directory]::CreateDirectory($DataDir)
 
-# ── 바탕화면 바로가기 (첫 실행 때 1회, 폴더를 옮긴 경우 다시 만듦) ──
-#    관리자 권한으로 바뀌기 전에 실행해야 실제 사용자의 바탕화면에 만들어짐
-function Ensure-DesktopShortcut {
-    $flag = Join-Path $DataDir 'shortcut.txt'
-    if ((Test-Path $flag) -and ([IO.File]::ReadAllText($flag).Trim() -eq $PSCommandPath)) { return }
-    $desk = [Environment]::GetFolderPath('Desktop')
-    if (-not $desk) { return }
-    $ws = New-Object -ComObject WScript.Shell
-    $sc = $ws.CreateShortcut((Join-Path $desk '거상 트리오.lnk'))
-    $sc.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$PSCommandPath`""
-    $sc.WorkingDirectory = $BaseDir
-    $ico = Join-Path $AppDir 'trio.ico'
-    if (Test-Path $ico) { $sc.IconLocation = "$ico,0" }
-    $sc.Description = '거상 트리오 - 3계정 한 번에 접속'
-    $sc.WindowStyle = 7   # 최소화
-    $sc.Save()
-    [IO.File]::WriteAllText($flag, $PSCommandPath)
-}
-try { Ensure-DesktopShortcut } catch { }
-
 # ── 관리자 권한으로 다시 실행 (다클라 심볼릭 링크·거상 스타터 실행에 필요, 원본도 관리자 실행) ──
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -57,110 +36,226 @@ function Write-Log([string]$text) {
 }
 Write-Log '===== 거상 트리오 시작 ====='
 
-# ── 자동 업데이트 : 깃허브의 app\version.txt 가 더 높으면 알림 → 사용자가 [예] 를 누르면
-#    새 파일로 교체 후 다시 실행 (data 폴더 = 설정·비밀번호·로그는 건드리지 않음)
-function Get-WebText([string]$url, [int]$timeoutMs = 5000) {
+
+# ── 한 번만 실행 : 이미 켜져 있으면(알림 영역 포함) 그 창을 앞으로 불러오고 종료 ──
+$created = $false
+$script:Mutex = [Threading.Mutex]::new($true, 'Local\GersangTrio_Single', [ref]$created)
+$script:ShowEvt = New-Object Threading.EventWaitHandle($false, [Threading.EventResetMode]::AutoReset, 'Local\GersangTrio_Show')
+if (-not $created) {
+    $got = $false
+    try { $got = $script:Mutex.WaitOne(3000) } catch [Threading.AbandonedMutexException] { $got = $true }   # 재시작 중인 이전 창이 끝나길 잠깐 기다림
+    if (-not $got) { [void]$script:ShowEvt.Set(); exit }
+}
+
+# ── 업데이트 알림 (간단 패치) ──
+#    깃허브 최신 릴리스(태그 v1.2.3)가 지금 버전보다 높으면 변경 내용과 함께 알림 →
+#    [예] 를 누르면 그 태그의 patch.json(파일별 SHA-256 목록)과 비교해 바뀐 파일만 받아 교체 후 다시 실행
+#    (data 폴더 = 계정·비밀번호·설정은 건드리지 않음. 패치가 안 되면 새 설치 파일로 업데이트 안내)
+function Get-WebText([string]$url, [int]$timeoutMs = 6000) {
     $req = [Net.HttpWebRequest]::Create($url)
     $req.Timeout = $timeoutMs; $req.ReadWriteTimeout = $timeoutMs
     $req.UserAgent = 'GersangTrio'
+    $req.Accept = 'application/vnd.github+json'
     $req.Headers.Add('Cache-Control', 'no-cache')
     $res = $req.GetResponse()
     try { return (New-Object IO.StreamReader($res.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() } finally { $res.Close() }
 }
-function Invoke-SelfUpdate {
+function Get-LocalAppVersion {
+    try { return [version]([IO.File]::ReadAllText((Join-Path $AppDir 'version.txt')).Trim()) } catch { return [version]'0.0.0' }
+}
+function Show-TopMessage([string]$text, [string]$title, [string]$buttons = 'OK', [string]$icon = 'Information') {
+    $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; StartPosition = 'Manual'; Location = (New-Object Drawing.Point(-32000, -32000)); Size = (New-Object Drawing.Size(1, 1)) }
+    $owner.Show()
+    try { return [Windows.Forms.MessageBox]::Show($owner, $text, $title, $buttons, $icon) } finally { $owner.Close(); $owner.Dispose() }
+}
+function Show-WaitForm([string]$text) {
+    $f = New-Object Windows.Forms.Form -Property @{ Text = '거상 트리오 - 업데이트'; TopMost = $true; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ControlBox = $false; ClientSize = (New-Object Drawing.Size(360, 70)) }
+    $l = New-Object Windows.Forms.Label -Property @{ Text = $text; AutoSize = $false; Dock = 'Fill'; TextAlign = 'MiddleCenter' }
+    $f.Controls.Add($l); $f.Show(); $f.Refresh()
+    return $f
+}
+function Get-Sha256([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return '' }
+    return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
+}
+function Restart-Trio {
+    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$PSCommandPath`""
+    try { $script:Mutex.ReleaseMutex() } catch { }
+    exit
+}
+# 패치가 불가능할 때 : 최신 설치 파일을 받아 실행 (같은 폴더에 덮어씀)
+function Invoke-SetupUpdate($rel, [string]$repo, [version]$remoteVer) {
+    $url = ''
+    foreach ($a in @($rel.assets)) { if ([string]$a.name -like '*.exe') { $url = [string]$a.browser_download_url; break } }
+    if (-not $url) { [void](Show-TopMessage "새 설치 파일을 찾지 못했습니다.`n직접 받기: https://github.com/$repo/releases/latest" '거상 트리오 - 업데이트' 'OK' 'Warning'); return }
+    $setup = Join-Path ([IO.Path]::GetTempPath()) "GersangTrio_Setup_$remoteVer.exe"
+    $w = Show-WaitForm "새 설치 파일(v$remoteVer)을 내려받는 중입니다..."
+    try { $wc = New-Object Net.WebClient; $wc.Headers.Add('User-Agent', 'GersangTrio'); $wc.DownloadFile($url, $setup) }
+    catch { Write-Log "설치 파일 받기 실패: $($_.Exception.Message)"; $setup = '' }
+    finally { $w.Close(); $w.Dispose() }
+    if (-not $setup -or (Get-Item $setup).Length -lt 100KB) { [void](Show-TopMessage "새 설치 파일을 내려받지 못했습니다. 지금 버전으로 실행합니다." '거상 트리오 - 업데이트' 'OK' 'Warning'); return }
+    Unblock-File $setup -ErrorAction SilentlyContinue
+    Write-Log "새 설치 파일 실행: $setup"
+    Start-Process -FilePath $setup -ArgumentList "/UPDATE /D=$BaseDir"
+    try { $script:Mutex.ReleaseMutex() } catch { }
+    exit
+}
+function Invoke-UpdateCheck {
     $cfgFile = Join-Path $AppDir 'update.json'
     if (-not (Test-Path $cfgFile)) { return }
     $cfg = [IO.File]::ReadAllText($cfgFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
-    $repo = [string]$cfg.repo; $branch = $(if ($cfg.branch) { [string]$cfg.branch } else { 'main' })
+    $repo = [string]$cfg.repo
     if (-not $repo) { return }
-    $localVer = [version]'0.0.0'
-    try { $localVer = [version]([IO.File]::ReadAllText((Join-Path $AppDir 'version.txt')).Trim()) } catch { }
+    $localVer = Get-LocalAppVersion
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $raw = "https://raw.githubusercontent.com/$repo/$branch"
-    $remoteVer = [version]((Get-WebText "$raw/app/version.txt?t=$([DateTime]::Now.Ticks)").Trim())
+
+    # 1) 최신 릴리스 확인 (Draft·Pre-release 제외)
+    $rel = (Get-WebText "https://api.github.com/repos/$repo/releases/latest") | ConvertFrom-Json
+    $tag = ([string]$rel.tag_name).Trim()
+    if ($tag -notmatch '(\d+\.\d+(\.\d+)?)') { throw "릴리스 태그에서 버전을 읽을 수 없습니다: $tag" }
+    $remoteVer = [version]$Matches[1]
     if ($remoteVer -le $localVer) { return }
-    Write-Log "업데이트 발견: $localVer → $remoteVer"
+    Write-Log "업데이트 발견: v$localVer → v$remoteVer"
 
-    # 변경 내역(app\changelog.txt) 중 새 버전 부분만 보여줌
+    # 2) 패치 목록(patch.json)과 내 파일 비교 → 바뀐 파일만 고름
+    $raw = "https://raw.githubusercontent.com/$repo/$tag"
+    $changed = New-Object Collections.ArrayList; $removed = New-Object Collections.ArrayList
+    $manifest = $null; $needSetup = $false
+    try { $manifest = (Get-WebText "$raw/patch.json?t=$([DateTime]::Now.Ticks)") | ConvertFrom-Json } catch { Write-Log "patch.json 읽기 실패: $($_.Exception.Message)" }
+    if ($manifest) {
+        if ($manifest.minVersion -and $localVer -lt [version][string]$manifest.minVersion) { $needSetup = $true }
+        foreach ($p in $manifest.files.PSObject.Properties) {
+            $rel_path = [string]$p.Name
+            if ($rel_path -match '(^|[\\/])\.\.([\\/]|$)' -or $rel_path -match '^[\\/]|:' -or $rel_path -like 'data/*') { continue }   # 설치 폴더 밖·data 폴더는 패치 안 함
+            $local = Join-Path $BaseDir ($rel_path -replace '/', '\')
+            if ((Get-Sha256 $local) -ne ([string]$p.Value).ToLower()) { [void]$changed.Add($rel_path) }
+        }
+        foreach ($d in @($manifest.delete)) {
+            $dp = [string]$d
+            if (-not $dp -or $dp -match '\.\.' -or $dp -match '^[\\/]|:' -or $dp -like 'data/*') { continue }
+            if (Test-Path -LiteralPath (Join-Path $BaseDir ($dp -replace '/', '\'))) { [void]$removed.Add($dp) }
+        }
+    } else { $needSetup = $true }
+
+    # 3) 알림
     $notes = ''
-    try {
-        $cl = (Get-WebText "$raw/app/changelog.txt?t=$([DateTime]::Now.Ticks)") -split "`r?`n"
-        $buf = New-Object Collections.ArrayList; $take = $false
-        foreach ($line in $cl) {
-            if ($line -match '^\s*\[?v?(\d+\.\d+(\.\d+)?)\]?') {
-                $v = [version]$Matches[1]
-                $take = ($v -gt $localVer)
-            }
-            if ($take) { [void]$buf.Add($line) }
-        }
-        $notes = (($buf | Select-Object -First 25) -join "`n").Trim()
-    } catch { }
-
-    $msg = "거상 트리오 새 버전이 있습니다.`n`n  현재 버전 : v$localVer`n  새 버전   : v$remoteVer"
-    if ($notes) { $msg += "`n`n[변경 내용]`n$notes" }
-    $msg += "`n`n지금 업데이트할까요?`n(설정·계정·비밀번호는 그대로 유지됩니다)"
-    $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; StartPosition = 'Manual'; Location = (New-Object Drawing.Point(-32000, -32000)); Size = (New-Object Drawing.Size(1, 1)) }
-    $owner.Show()
-    $ans = [Windows.Forms.MessageBox]::Show($owner, $msg, '거상 트리오 - 업데이트 알림', 'YesNo', 'Information')
-    $owner.Close(); $owner.Dispose()
-    if ($ans -ne 'Yes') { Write-Log "업데이트 보류 (사용자 선택): v$remoteVer"; return }
-
-    try {
-        $wc = New-Object Net.WebClient
-        $wc.Headers.Add('User-Agent', 'GersangTrio')
-        $zipPath = Join-Path $DataDir 'update.zip'
-        $tmp = Join-Path $DataDir 'update_tmp'
-        $wc.DownloadFile("https://codeload.github.com/$repo/zip/refs/heads/$branch", $zipPath)
-        if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-        [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $tmp)
-        $src = Get-ChildItem $tmp -Directory | Select-Object -First 1   # <repo>-<branch> 폴더
-        if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'app\GersangTrio.ps1'))) { throw '업데이트 파일 구조가 올바르지 않습니다' }
-        Get-ChildItem $src.FullName -Force | Where-Object { $_.Name -ne 'data' -and $_.Name -ne '.git' } | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination $BaseDir -Recurse -Force
-        }
-    } catch {
-        Write-Log "업데이트 실패: $($_.Exception.Message)"
-        [Windows.Forms.MessageBox]::Show("업데이트하지 못했습니다. 기존 버전으로 실행합니다.`n`n$($_.Exception.Message)", '거상 트리오', 'OK', 'Warning') | Out-Null
-        return
-    } finally {
-        Remove-Item (Join-Path $DataDir 'update_tmp') -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item (Join-Path $DataDir 'update.zip') -Force -ErrorAction SilentlyContinue
+    if ($rel.body) {
+        $lines = @(([string]$rel.body) -split "`r?`n" | ForEach-Object { ($_ -replace '^\s*#+\s*', '' -replace '\*\*', '' -replace '^\s*[-*]\s+', '· ').TrimEnd() } | Where-Object { $_ -ne '' })
+        $notes = (($lines | Select-Object -First 20) -join "`n").Trim()
     }
-    Get-ChildItem $BaseDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike "$DataDir*" } | Unblock-File -ErrorAction SilentlyContinue
-    Write-Log "업데이트 완료 → $remoteVer, 다시 시작"
-    [IO.File]::WriteAllText((Join-Path $DataDir 'updated.txt'), "$localVer → $remoteVer")
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$PSCommandPath`""
-    exit
+    $msg = "거상 트리오 새 버전이 나왔습니다.`n`n  현재 버전 : v$localVer`n  새 버전   : v$remoteVer"
+    if ($notes) { $msg += "`n`n[변경 내용]`n$notes" }
+    if ($needSetup) { $msg += "`n`n이번 버전은 새 설치 파일로 업데이트해야 합니다.`n지금 설치 파일을 받아 실행할까요?" }
+    else {
+        $names = @($changed | ForEach-Object { '  · ' + $_ }) + @($removed | ForEach-Object { '  · (삭제) ' + $_ })
+        $msg += "`n`n[패치할 파일 $($changed.Count + $removed.Count)개]`n" + (($names | Select-Object -First 10) -join "`n")
+        if ($names.Count -gt 10) { $msg += "`n  · 외 $($names.Count - 10)개" }
+        $msg += "`n`n지금 패치할까요?`n(계정·비밀번호·설정은 그대로 유지됩니다)"
+    }
+    $ans = Show-TopMessage $msg '거상 트리오 - 업데이트 알림' 'YesNo' 'Information'
+    if ($ans -ne 'Yes') { Write-Log "업데이트 보류 (사용자 선택): v$remoteVer"; return }
+    if ($needSetup) { Invoke-SetupUpdate $rel $repo $remoteVer; return }
+
+    # 4) 바뀐 파일만 임시 폴더로 받아 SHA-256 확인 → 모두 맞으면 한꺼번에 교체
+    $tmp = Join-Path $DataDir 'patch_tmp'
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    [void][IO.Directory]::CreateDirectory($tmp)
+    $w = Show-WaitForm "패치 파일을 내려받는 중입니다... ($($changed.Count)개)"
+    $fail = ''
+    try {
+        $wc = New-Object Net.WebClient; $wc.Headers.Add('User-Agent', 'GersangTrio')
+        foreach ($f in $changed) {
+            $enc = (($f -split '/') | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/'
+            $dst = Join-Path $tmp ($f -replace '/', '\')
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+            $wc.DownloadFile("$raw/$enc", $dst)
+            $want = ([string]$manifest.files.$f).ToLower()
+            if ((Get-Sha256 $dst) -ne $want) { $fail = "파일 확인 실패: $f"; break }
+        }
+    } catch { $fail = $_.Exception.Message }
+    finally { $w.Close(); $w.Dispose() }
+    if ($fail) {
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Log "패치 실패: $fail"
+        $a2 = Show-TopMessage "패치 파일을 받지 못했습니다.`n($fail)`n`n대신 새 설치 파일로 업데이트할까요?`n[아니요] 를 누르면 지금 버전으로 실행합니다." '거상 트리오 - 업데이트' 'YesNo' 'Warning'
+        if ($a2 -eq 'Yes') { Invoke-SetupUpdate $rel $repo $remoteVer }
+        return
+    }
+    foreach ($f in $changed) {
+        $src = Join-Path $tmp ($f -replace '/', '\'); $dst = Join-Path $BaseDir ($f -replace '/', '\')
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+        Copy-Item -LiteralPath $src -Destination $dst -Force
+        Unblock-File -LiteralPath $dst -ErrorAction SilentlyContinue
+    }
+    foreach ($d in $removed) { Remove-Item -LiteralPath (Join-Path $BaseDir ($d -replace '/', '\')) -Force -ErrorAction SilentlyContinue }
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    [IO.File]::WriteAllText((Join-Path $AppDir 'version.txt'), "$remoteVer")   # patch.json 에 version.txt 가 없어도 버전은 올림
+    try { Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GersangTrio' -Name DisplayVersion -Value "$remoteVer" -ErrorAction Stop } catch { }
+    [IO.File]::WriteAllText((Join-Path $DataDir 'update_pending.txt'), "$localVer→$remoteVer")
+    Write-Log "패치 완료: v$localVer → v$remoteVer ($($changed.Count)개 교체, $($removed.Count)개 삭제), 다시 시작"
+    Restart-Trio
 }
-try { Invoke-SelfUpdate } catch { Write-Log "업데이트 확인 건너뜀: $($_.Exception.Message)" }
+try { Invoke-UpdateCheck } catch { Write-Log "업데이트 확인 건너뜀: $($_.Exception.Message)" }
 
 # ── WebView2 라이브러리 준비 (최초 1회 NuGet 에서 내려받음) ──
-function Ensure-WebView2Lib {
+function Get-ProcArch {
+    $a = ''
+    try { $a = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() } catch { }
+    if (-not $a) { $a = $(if ([Environment]::Is64BitProcess) { 'X64' } else { 'X86' }) }
+    switch ($a) { 'X64' { 'win-x64' } 'Arm64' { 'win-arm64' } default { 'win-x86' } }
+}
+function Get-PeMachine([string]$path) {   # DLL 이 x64/x86/ARM64 중 무엇용인지
+    try {
+        $b = [IO.File]::ReadAllBytes($path)
+        $pe = [BitConverter]::ToInt32($b, 0x3C)
+        return [int][BitConverter]::ToUInt16($b, $pe + 4)
+    } catch { return 0 }
+}
+function Ensure-WebView2Lib([bool]$force = $false) {
+    $arch = Get-ProcArch
+    $want = @{ 'win-x64' = 0x8664; 'win-x86' = 0x14C; 'win-arm64' = 0xAA64 }[$arch]
     $core = Join-Path $LibDir 'Microsoft.Web.WebView2.Core.dll'
     $winf = Join-Path $LibDir 'Microsoft.Web.WebView2.WinForms.dll'
     $load = Join-Path $LibDir 'WebView2Loader.dll'
-    if ((Test-Path $core) -and (Test-Path $winf) -and (Test-Path $load)) { return }
+    $stamp = Join-Path $LibDir 'layout2.txt'
+    if (-not $force -and (Test-Path $core) -and (Test-Path $winf) -and (Test-Path $stamp) -and ((Get-PeMachine $load) -eq $want)) { return }
+    Write-Log "WebView2 구성 요소 준비 ($arch)"
+    if (Test-Path $LibDir) { Remove-Item $LibDir -Recurse -Force -ErrorAction SilentlyContinue }
     [void][IO.Directory]::CreateDirectory($LibDir)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $nupkg = Join-Path $DataDir 'webview2.nupkg'
-    Write-Log 'WebView2 라이브러리 다운로드'
     (New-Object Net.WebClient).DownloadFile('https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40', $nupkg)
-    $arch = if ([Environment]::Is64BitProcess) { 'win-x64' } else { 'win-x86' }
     $zip = [IO.Compression.ZipFile]::OpenRead($nupkg)
     try {
         foreach ($en in $zip.Entries) {
             $fn = $en.FullName
-            if (($fn -match '^lib/net4[0-9]*/Microsoft\.Web\.WebView2\.(Core|WinForms)\.dll$') -or ($fn -eq "runtimes/$arch/native/WebView2Loader.dll")) {
+            if ($fn -match '^lib/net462/Microsoft\.Web\.WebView2\.(Core|WinForms)\.dll$') {
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($en, (Join-Path $LibDir $en.Name), $true)
+            }
+            elseif ($fn -match '^runtimes/(win-[a-z0-9]+)/native/WebView2Loader\.dll$') {   # 모든 아키텍처 보관 (원래 NuGet 구조)
+                $dir = Join-Path $LibDir ("runtimes\{0}\native" -f $Matches[1])
+                [void][IO.Directory]::CreateDirectory($dir)
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($en, (Join-Path $dir 'WebView2Loader.dll'), $true)
             }
         }
     } finally { $zip.Dispose() }
+    if (-not (Test-Path $core)) {   # 구버전 패키지 구조 대비
+        $zip = [IO.Compression.ZipFile]::OpenRead($nupkg)
+        try { foreach ($en in $zip.Entries) { if ($en.FullName -match '^lib/net4[0-9]*/Microsoft\.Web\.WebView2\.(Core|WinForms)\.dll$') { [IO.Compression.ZipFileExtensions]::ExtractToFile($en, (Join-Path $LibDir $en.Name), $true) } } } finally { $zip.Dispose() }
+    }
+    Copy-Item (Join-Path $LibDir "runtimes\$arch\native\WebView2Loader.dll") $load -Force
     Remove-Item $nupkg -Force -ErrorAction SilentlyContinue
-    Get-ChildItem $LibDir | Unblock-File -ErrorAction SilentlyContinue
+    Get-ChildItem $LibDir -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+    if ((Get-PeMachine $load) -ne $want) { throw "WebView2Loader.dll 형식이 맞지 않습니다 ($arch)" }
+    [IO.File]::WriteAllText($stamp, "1.0.2903.40 $arch")
 }
 try {
     Ensure-WebView2Lib
-    [void][TrioNative]::LoadLibrary((Join-Path $LibDir 'WebView2Loader.dll'))
+    if ([TrioNative]::LoadLibrary((Join-Path $LibDir 'WebView2Loader.dll')) -eq [IntPtr]::Zero) {
+        Ensure-WebView2Lib $true   # 불러오기 실패 → 다시 받기
+        if ([TrioNative]::LoadLibrary((Join-Path $LibDir 'WebView2Loader.dll')) -eq [IntPtr]::Zero) { throw "WebView2Loader.dll 을 불러오지 못했습니다 (오류 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+    }
+    Write-Log ("프로세스 {0} / WebView2Loader 0x{1:X}" -f (Get-ProcArch), (Get-PeMachine (Join-Path $LibDir 'WebView2Loader.dll')))
     Add-Type -Path (Join-Path $LibDir 'Microsoft.Web.WebView2.Core.dll')
     Add-Type -Path (Join-Path $LibDir 'Microsoft.Web.WebView2.WinForms.dll')
 } catch {
@@ -196,6 +291,7 @@ function New-DefaultSettings {
         uiScale       = 1.0
         followDisplay = $true
         lastAccounts  = @('', '', '')
+        sessions      = @('', '', '')
     }
 }
 
@@ -223,6 +319,7 @@ function Load-Settings {
         if ($null -ne $j.autoLaunch) { $s.autoLaunch = [bool]$j.autoLaunch }
         if ($null -ne $j.uiScale) { $s.uiScale = [double]$j.uiScale }
         if ($null -ne $j.followDisplay) { $s.followDisplay = [bool]$j.followDisplay }
+        if ($j.sessions) { $se = @($j.sessions); $s.sessions = @(0..2 | ForEach-Object { if ($_ -lt $se.Count -and $se[$_]) { [string]$se[$_] } else { '' } }) }
         if ($j.lastAccounts) { $la = @($j.lastAccounts); $s.lastAccounts = @(0..2 | ForEach-Object { if ($_ -lt $la.Count -and $la[$_]) { [string]$la[$_] } else { '' } }) }
     } catch { Write-Log "설정 읽기 실패: $($_.Exception.Message)" }
     return $s
@@ -449,11 +546,31 @@ $script:Slots = @(0, 1, 2 | ForEach-Object {
     [pscustomobject]@{
         Index = $_; Wv = $null; Ready = $false
         State = 'idle'; Since = [datetime]::Now; StartAt = [datetime]::MaxValue; RetryAt = [datetime]::MaxValue
-        Account = $null; Otp = ''; Tries = 0; LoggedIn = $false; LoggedAs = ''; ReadyAt = [datetime]::MinValue; Pre = $false
+        Account = $null; Otp = ''; Tries = 0; LoggedIn = $false; LoggedAs = ''; ReadyAt = [datetime]::MinValue; Pre = $false; KeepAt = [datetime]::Now.AddMinutes(4)
         DialogArgs = $null; Deferral = $null
     }
 })
 $script:Run = $null
+foreach ($sl in $script:Slots) { $sl.LoggedAs = [string]$script:Settings.sessions[$sl.Index] }   # 지난번 로그인 계정 복원(쿠키 유지)
+
+function Set-Session($slot, [string]$id) {
+    $slot.LoggedAs = $id
+    if ($script:Settings.sessions[$slot.Index] -ne $id) { $script:Settings.sessions[$slot.Index] = $id; Save-Settings }
+}
+# 현재 선택된 계정이 그 클라 창에 로그인돼 있는지 화면에 알림
+function Send-SessionState {
+    $preset = $script:Settings.presets[$script:Settings.currentPreset]
+    foreach ($sl in $script:Slots) {
+        if ($BusyStates -contains $sl.State -or $sl.State -eq 'launching') { continue }
+        $id = [string]$preset.slots[$sl.Index]
+        $ok = [bool]($id -and $sl.LoggedIn -and ($sl.LoggedAs -ieq $id))
+        Send-UI @{ type = 'verify'; slot = $sl.Index; ok = $(if ($ok) { $true } else { $null }) }
+        if ($ok -and @('idle', 'ready', 'home', 'launched', 'skipped', 'failed') -contains $sl.State) {
+            if ($sl.State -ne 'launched') { $sl.State = 'ready' }
+            Send-UI @{ type = 'slot'; slot = $sl.Index; state = $sl.State; text = $(if ($sl.State -eq 'launched') { '접속 완료 · 로그인 유지 중' } else { '로그인 유지 중 ✓' }) }
+        }
+    }
+}
 
 function Get-Slot($sender) {
     foreach ($sl in $script:Slots) {
@@ -465,7 +582,7 @@ function Get-Slot($sender) {
 
 $StateText = @{
     idle = '대기'; queued = '접속 준비'; loggingOut = '연결 중'; submitted = '로그인 중'
-    needOtp = 'OTP 입력 대기'; otpSent = 'OTP 확인 중'; waitRetry = '5초 후 재시도'; ready = '로그인 완료'; verified = 'OTP 확인 완료'
+    needOtp = 'OTP 입력 대기'; otpSent = 'OTP 확인 중'; waitRetry = '5초 후 재시도'; checking = '로그인 유지 확인 중'; ready = '로그인 완료'; verified = 'OTP 확인 완료'
     launching = '게임 실행 중'; launched = '접속 완료'; home = '홈페이지 로그인됨'; failed = '실패'; skipped = '건너뜀'
 }
 function Set-SlotState($slot, [string]$state, [string]$detail = '') {
@@ -527,7 +644,22 @@ function Ask-Otp($slot, [string]$reason) {
 
 function On-Page($slot, $pg) {
     $url = [string]$pg.url
-    if ($url -match 'gersang\.co\.kr') { $slot.LoggedIn = [bool]$pg.loggedIn; if (-not $slot.LoggedIn) { $slot.LoggedAs = '' } }
+    if ($url -match 'gersang\.co\.kr') {
+        $was = $slot.LoggedIn -and $slot.LoggedAs
+        $slot.LoggedIn = [bool]$pg.loggedIn
+        if (-not $slot.LoggedIn -and $slot.LoggedAs -and $url -match 'main/index\.gs') {
+            if ($was -and @('idle', 'ready', 'home', 'launched') -contains $slot.State) { Log ("[{0}클라] {1} 홈페이지 로그인이 만료되었습니다 (다음 접속 때 OTP 필요)" -f ($slot.Index + 1), $slot.LoggedAs) 'warn' }
+            Set-Session $slot ''
+            if (@('idle', 'ready', 'home') -contains $slot.State) { $slot.State = 'idle' }
+            Send-SessionState
+        }
+        elseif ($slot.LoggedIn -and $slot.LoggedAs -and @('idle', 'ready', 'home', 'launched') -contains $slot.State -and $slot.State -ne 'checking') { Send-SessionState }
+    }
+    if ($slot.State -eq 'checking') {   # 접속 전 로그인 유지 확인
+        if ($pg.loggedIn) { $slot.ReadyAt = [datetime]::Now; Set-SlotState $slot 'ready' '로그인 유지 확인'; Send-UI @{ type = 'verify'; slot = $slot.Index; ok = $true } }
+        elseif ($pg.loginForm) { Set-Session $slot ''; Submit-Login $slot }
+        return
+    }
     $busy = @('loggingOut', 'submitted', 'otpSent', 'needOtp', 'waitRetry') -contains $slot.State
     if (-not $busy) { return }
 
@@ -557,7 +689,7 @@ function On-Page($slot, $pg) {
         }
         { $_ -eq 'submitted' -or $_ -eq 'otpSent' } {
             if ($pg.loggedIn) {
-                $slot.LoggedAs = $slot.Account.id
+                Set-Session $slot $slot.Account.id
                 $slot.ReadyAt = [datetime]::Now
                 Set-SlotState $slot 'ready'
                 if ($slot.Pre) { Send-UI @{ type = 'slot'; slot = $slot.Index; state = 'ready'; text = 'OTP 확인 ✓' } }
@@ -631,7 +763,7 @@ function Next-LoginStart {   # 여러 계정이 동시에 몰리지 않게 1.2�
     $script:LastLoginStart = $t
     return $t
 }
-$BusyStates = @('queued', 'loggingOut', 'submitted', 'otpSent', 'needOtp', 'waitRetry')
+$BusyStates = @('queued', 'checking', 'loggingOut', 'submitted', 'otpSent', 'needOtp', 'waitRetry')
 
 function Prepare-Slot([int]$i, [string]$id) {
     # 공통 검사 → 계정 객체 반환 (문제가 있으면 $null)
@@ -655,7 +787,7 @@ function Start-PreLogin([int]$i, [string]$otp) {
         if ($sl.State -eq 'needOtp' -and $otp.Length -eq 8) { Submit-Otp $sl }
         return
     }
-    if ($sl.State -eq 'ready' -and $sl.LoggedIn -and ($sl.LoggedAs -ieq $id)) { Send-UI @{ type = 'verify'; slot = $i; ok = $true }; return }   # 이미 확인됨
+    if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State) { Send-UI @{ type = 'verify'; slot = $i; ok = $true }; return }   # 이미 확인됨
     if ($script:Run -and $script:Run.Phase -ne 'done') { return }
     $acc = Prepare-Slot $i $id
     if (-not $acc) { Send-UI @{ type = 'verify'; slot = $i; ok = $false }; return }
@@ -682,8 +814,11 @@ function Start-Run($slotIdx, $otps, [bool]$loginOnly = $false) {
         if (-not $id) { continue }
         if ($running[$i] -and -not $loginOnly) { Log ("[{0}클라] 이미 게임이 실행 중이라 건너뜁니다." -f ($i + 1)) 'warn'; continue }
         $otp = if ($otps -and $i -lt @($otps).Count) { ([string]@($otps)[$i]) -replace '\D', '' } else { '' }
-        # ① 이미 OTP 확인(로그인)된 계정 → 로그인 생략 (20분 이내)
-        if (@('ready', 'launched', 'home') -contains $sl.State -and $sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and (([datetime]::Now - $sl.ReadyAt).TotalMinutes -lt 20)) {
+        # ① 이미 그 계정으로 로그인된 창 → 로그인 유지 확인만 (OTP 다시 묻지 않음)
+        if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State) {
+            $sl.Account = Find-Account $id; $sl.Otp = $otp; $sl.Tries = 0; $sl.Pre = $false
+            Set-SlotState $sl 'checking'
+            $sl.Wv.CoreWebView2.Navigate($UrlMain)
             $targets += $sl; continue
         }
         # ② 지금 확인 중인 계정 → 그대로 기다림
@@ -779,15 +914,31 @@ function Tick-Slots {
     foreach ($sl in $script:Slots) {
         switch ($sl.State) {
             'queued' {
-                if ($now -ge $sl.StartAt) { $sl.LoggedAs = ''; Set-SlotState $sl 'loggingOut'; $sl.Wv.CoreWebView2.Navigate($UrlLogout) }
+                if ($now -ge $sl.StartAt) {
+                    Set-SlotState $sl 'loggingOut'
+                    if ($sl.LoggedIn) { Set-Session $sl ''; $sl.Wv.CoreWebView2.Navigate($UrlLogout) }   # 다른 계정 로그인 중 → 로그아웃 후 로그인
+                    else { $sl.Wv.CoreWebView2.Navigate($UrlMain) }
+                }
             }
             'waitRetry' {
                 if ($now -ge $sl.RetryAt) { $sl.RetryAt = [datetime]::MaxValue; Set-SlotState $sl 'loggingOut'; $sl.Wv.CoreWebView2.Navigate($UrlMain) }
             }
-            { @('loggingOut', 'submitted', 'otpSent') -contains $_ } {
+            { @('checking', 'loggingOut', 'submitted', 'otpSent') -contains $_ } {
                 if (($now - $sl.Since).TotalSeconds -gt 45) { Set-SlotState $sl 'failed' '홈페이지 응답 시간 초과'; Send-UI @{ type = 'verify'; slot = $sl.Index; ok = $false } }
             }
         }
+    }
+}
+
+function Tick-KeepAlive {
+    $now = [datetime]::Now
+    $cur = $(if ($script:Run -and $script:Run.Current) { $script:Run.Current.Slot } else { $null })
+    foreach ($sl in $script:Slots) {
+        if ($now -lt $sl.KeepAt) { continue }
+        $sl.KeepAt = $now.AddMinutes(4)
+        if (-not ($sl.Ready -and $sl.LoggedIn -and $sl.LoggedAs)) { continue }
+        if ($BusyStates -contains $sl.State -or $sl.State -eq 'launching' -or [object]::ReferenceEquals($sl, $cur)) { continue }
+        try { $sl.Wv.CoreWebView2.Navigate($UrlMain) } catch { }
     }
 }
 
@@ -943,9 +1094,24 @@ function Tick-Job {
 # ─────────────────────────────────────────────────────────────
 function On-UiMessage($m) {
     switch ([string]$m.cmd) {
-        'init' { $script:UiReady = $true; Apply-Scale $script:Settings.uiScale; Send-State
-            $uf = Join-Path $DataDir 'updated.txt'
-            if (Test-Path $uf) { Log "새 버전으로 자동 업데이트되었습니다 ($([IO.File]::ReadAllText($uf)))" 'ok'; Remove-Item $uf -Force }
+        'init' { $script:UiReady = $true; Apply-Scale $script:Settings.uiScale; Send-State; Send-SessionState
+            # 설치 프로그램이 남긴 '기존 설정 불러오기' 요청 처리
+            $fs = Join-Path $DataDir 'import_station.txt'
+            if (Test-Path $fs) {
+                $pth = ([IO.File]::ReadAllText($fs)).Trim(); Remove-Item $fs -Force
+                if ($pth -and (Test-Path $pth)) { try { Import-StationConfig $pth } catch { Log "거상스테이션 설정 가져오기 실패: $($_.Exception.Message)" 'err' } }
+            }
+            $ft = Join-Path $DataDir 'import_trio.txt'
+            if (Test-Path $ft) {
+                $pth = ([IO.File]::ReadAllText($ft)).Trim()
+                if ($pth -and (Test-Path $pth)) { Send-UI @{ type = 'askImportTrio'; path = $pth } } else { Remove-Item $ft -Force }
+            }
+            $uf = Join-Path $DataDir 'update_pending.txt'
+            if (Test-Path $uf) {
+                $pv = ([IO.File]::ReadAllText($uf)).Trim(); Remove-Item $uf -Force -ErrorAction SilentlyContinue
+                $want = $null; if ($pv -match '(\d+\.\d+(\.\d+)?)$') { $want = [version]$Matches[1] }
+                if ($want -and (Get-LocalAppVersion) -ge $want) { Log "새 버전으로 업데이트되었습니다 (v$($pv -replace '→', ' → v'))" 'ok' }
+            }
             $script:RunningPrev = ''; if ($script:Settings.clientPaths[0]) { Start-Worker 'version' } }
         'savePresets' {
             $ps = @($m.presets)
@@ -955,6 +1121,7 @@ function On-UiMessage($m) {
             })
             $script:Settings.currentPreset = [int]$m.currentPreset
             Save-Settings
+            Send-SessionState
         }
         'savePaths' {
             $cp = @($m.clientPaths)
@@ -1025,6 +1192,12 @@ function On-UiMessage($m) {
                 try { Import-Backup $dlg.FileName ([string]$m.pass) } catch { Log "설정 불러오기 실패: $($_.Exception.Message)" 'err'; Toast "불러오기 실패: $($_.Exception.Message)" 'err' }
             }
         }
+        'importBackupPath' {
+            $ft = Join-Path $DataDir 'import_trio.txt'
+            if (-not $m.pass) { Remove-Item $ft -Force -ErrorAction SilentlyContinue; return }   # 취소
+            try { Import-Backup ([string]$m.path) ([string]$m.pass); Remove-Item $ft -Force -ErrorAction SilentlyContinue }
+            catch { Toast "불러오기 실패: $($_.Exception.Message)" 'err'; Send-UI @{ type = 'askImportTrio'; path = [string]$m.path; retry = $true } }
+        }
         'pickFolder' {
             $dlg = New-Object Windows.Forms.FolderBrowserDialog
             $dlg.Description = "$([int]$m.slot + 1)클라 거상 설치 폴더를 선택하세요"
@@ -1069,8 +1242,7 @@ $wa0 = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $Form.ClientSize = New-Object Drawing.Size([Math]::Min([int](510 * $script:Dpi), $wa0.Width - 20), [Math]::Min([int](290 * $script:Dpi), $wa0.Height - 40))
 $Form.MinimumSize = New-Object Drawing.Size([int](460 * $script:Dpi), [int](260 * $script:Dpi))
 $Form.BackColor = [Drawing.Color]::FromArgb(20, 22, 28)
-try { $ti = Join-Path $AppDir 'trio.ico'; if (Test-Path $ti) { $Form.Icon = New-Object Drawing.Icon($ti) } } catch { }
-try { if (-not (Test-Path (Join-Path $AppDir 'trio.ico'))) { $ri = Join-Path $script:Settings.clientPaths[0] 'Run.exe'; if (Test-Path $ri) { $Form.Icon = [Drawing.Icon]::ExtractAssociatedIcon($ri) } } } catch { }
+try { $ico = Join-Path $AppDir 'trio.ico'; if (Test-Path $ico) { $Form.Icon = New-Object Drawing.Icon($ico) } } catch { }
 $script:Form = $Form
 
 $UiWv = New-Object Microsoft.Web.WebView2.WinForms.WebView2
@@ -1084,7 +1256,15 @@ $script:UiWv = $UiWv
 
 $UiWv.add_CoreWebView2InitializationCompleted({ param($s, $e)
     if (-not $e.IsSuccess) {
-        [Windows.Forms.MessageBox]::Show("WebView2 초기화 실패: $($e.InitializationException.Message)`nMicrosoft Edge WebView2 런타임 설치가 필요할 수 있습니다.", '거상 트리오') | Out-Null
+        Write-Log "UI 초기화 실패: $($e.InitializationException.Message)"
+        $r = [Windows.Forms.MessageBox]::Show("화면 구성 요소(WebView2) 초기화에 실패했습니다.`n$($e.InitializationException.Message)`n`n[예] 구성 요소를 다시 받고 재시작`n[아니오] 닫기 (Microsoft Edge WebView2 런타임 설치 필요할 수 있음)", '거상 트리오', 'YesNo', 'Warning')
+        if ($r -eq 'Yes') {
+            try { Remove-Item (Join-Path $LibDir 'layout2.txt') -Force -ErrorAction SilentlyContinue } catch { }
+            $script:Exiting = $true
+            Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$PSCommandPath`""
+        } else { Start-Process 'https://developer.microsoft.com/microsoft-edge/webview2/' }
+        $script:Exiting = $true
+        $script:Form.Close()
         return
     }
     $c = $s.CoreWebView2
@@ -1132,7 +1312,9 @@ $Timer.Interval = 200
 $script:TickCount = 0
 $Timer.add_Tick({
     try {
+        if ($script:ShowEvt.WaitOne(0)) { Show-Main }   # 실행 파일을 또 눌렀을 때 창 보이기
         Tick-Slots
+        if ($script:TickCount % 25 -eq 0) { Tick-KeepAlive }
         if ($script:Run -and $script:Run.Phase -ne 'done') { Tick-Run }
         if ($script:Job) { Tick-Job }
         $script:TickCount++
@@ -1144,13 +1326,47 @@ $Timer.add_Tick({
     } catch { Write-Log "Tick 오류: $($_.Exception.Message) $($_.ScriptStackTrace)" }
 })
 
+# 알림 영역 아이콘 : 닫기(X) → 숨김, 우클릭 → 종료
+$script:Exiting = $false
+$Tray = New-Object Windows.Forms.NotifyIcon
+$Tray.Text = '거상 트리오'
+$Tray.Icon = $(if ($Form.Icon) { $Form.Icon } else { [Drawing.SystemIcons]::Application })
+$menu = New-Object Windows.Forms.ContextMenuStrip
+$miOpen = $menu.Items.Add('열기')
+$miOpen.Font = New-Object Drawing.Font($miOpen.Font, [Drawing.FontStyle]::Bold)
+[void]$menu.Items.Add('-')
+$miExit = $menu.Items.Add('종료')
+$Tray.ContextMenuStrip = $menu
+$script:Tray = $Tray
+function Show-Main {
+    $script:Form.Show()
+    if ($script:Form.WindowState -eq 'Minimized') { $script:Form.WindowState = 'Normal' }
+    $script:Form.Activate()
+}
+$miOpen.add_Click({ Show-Main })
+$Tray.add_MouseDoubleClick({ param($s, $e) if ($e.Button -eq 'Left') { Show-Main } })
+$Tray.add_MouseClick({ param($s, $e) if ($e.Button -eq 'Left') { Show-Main } })
+$miExit.add_Click({ $script:Exiting = $true; $script:Form.Close() })
+$Tray.Visible = $true
+$script:TrayTipShown = $false
+
 $Form.add_Shown({
     [void]$script:UiWv.EnsureCoreWebView2Async($null)
     $script:SessionForm.Show(); $script:SessionForm.Hide()   # 창 핸들 생성 후 숨김
     foreach ($sl in $script:Slots) { [void]$sl.Wv.EnsureCoreWebView2Async($null) }
     $Timer.Start()
 })
-$Form.add_FormClosing({
+$Form.add_FormClosing({ param($s, $e)
+    if (-not $script:Exiting -and $e.CloseReason -eq 'UserClosing') {   # 닫기(X) → 알림 영역으로
+        $e.Cancel = $true
+        $s.Hide()
+        if (-not $script:TrayTipShown) {
+            $script:TrayTipShown = $true
+            $script:Tray.ShowBalloonTip(2500, '거상 트리오', '알림 영역에서 계속 실행 중입니다. (로그인 유지) 종료는 아이콘 우클릭 → 종료', 'Info')
+        }
+        return
+    }
+    try { $script:Tray.Visible = $false; $script:Tray.Dispose() } catch { }
     $Timer.Stop()
     try { Save-Settings } catch { }
     Write-Log '===== 종료 ====='

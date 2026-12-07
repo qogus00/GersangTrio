@@ -337,7 +337,7 @@ function onMsg(m) {
     case 'slot': S.slotState[m.slot] = m.state; S.slotText[m.slot] = m.text; renderSlotStatus(m.slot); break;
     case 'verify': {
       S.verified[m.slot] = m.ok; paintOtp(m.slot);
-      if (!m.ok) toast(`${LABEL[m.slot]}: OTP 확인 실패`, 'err');
+      if (m.ok === false) toast(`${LABEL[m.slot]}: OTP 확인 실패`, 'err');
       renderGo(); break; }
     case 'needOtp': {
       const inp = $(`#otp${m.slot}`);
@@ -352,8 +352,8 @@ function onMsg(m) {
     case 'runStart': S.busyRun = true; renderGo(); break;
     case 'runDone':
       S.busyRun = false; S.otpT0 = null;
-      S.verified = [null, null, null];
-      $$('.otp').forEach(i => { i.value = ''; i.classList.remove('full', 'need', 'ok', 'bad'); });
+      $$('.otp').forEach(i => { i.value = ''; i.classList.remove('full', 'need', 'bad'); });
+      [0, 1, 2].forEach(paintOtp);
       renderGo(); if (m.total) toast(`접속 완료 ${m.ok} / ${m.total}`, m.ok === m.total ? 'ok' : 'warn'); break;
     case 'running': S.running = m.slots; $$('.slot').forEach((el, i) => el.classList.toggle('running', !!S.running[i])); break;
     case 'folder': $(`#path${m.slot}`).value = m.path; break;
@@ -364,6 +364,9 @@ function onMsg(m) {
       if (m.ok && m.mode === 'patch') toast('패치 완료', 'ok');
       if (m.ok && m.mode === 'rebuild') toast('다클라 재구성 완료', 'ok');
       break;
+    case 'askImportTrio':
+      askPass(false, `${m.retry ? '비밀번호가 맞지 않습니다. ' : ''}설치할 때 고른 설정 파일을 불러옵니다:\n${m.path.split('\\').pop()}`)
+        .then(p => send({ cmd: 'importBackupPath', path: m.path, pass: p || '' })); break;
     case 'starterMissing':
       ask('게임 스타터 필요', '거상 게임 스타터(GersangGameStarter)가 설치되어 있지 않습니다.\n공식 설치 파일을 내려받으시겠습니까?')
         .then(y => y && send({ cmd: 'openUrl', url: m.url })); break;
@@ -439,6 +442,7 @@ function renderSlots() {
 function paintOtp(i) {
   const o = $(`#otp${i}`); if (!o) return;
   const v = S.verified[i];
+  o.placeholder = v === true ? '로그인 유지 중 ✓' : 'OTP 8자리';
   o.classList.toggle('ok', v === true); o.classList.toggle('bad', v === false);
   o.classList.toggle('full', v == null && o.value.length === 8);
 }
@@ -478,7 +482,8 @@ function renderGo() {
   $('#goSub').textContent = S.busyRun ? '동시 로그인 → 1·2·3클라 순서 실행'
     : n === 0 ? (S.running.some(x => x) ? '모두 실행 중' : '계정을 선택해주세요')
     : miss.length ? `OTP 남음: ${miss.map(i => i + 1 + '클라').join(', ')}`
-    : checkingOtp(t).length ? 'OTP 확인 중… (눌러도 확인 후 이어서 실행)' : '준비 완료 · Enter';
+    : checkingOtp(t).length ? 'OTP 확인 중… (눌러도 확인 후 이어서 실행)'
+    : t.every(i => S.verified[i] === true) ? '로그인 유지 중 · OTP 없이 바로 실행' : '준비 완료 · Enter';
 }
 
 setInterval(() => {
@@ -590,11 +595,12 @@ $('#btnSettings').onclick = () => { editAcc(null); $('#mSettings').classList.add
 $$('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).classList.remove('show'));
 $$('#setTabs button').forEach(b => b.onclick = () => { $$('#setTabs button').forEach(x => x.classList.toggle('on', x === b)); $$('.pane').forEach(p => p.classList.toggle('on', p.id === b.dataset.p)); });
 $('#btnImport').onclick = () => send({ cmd: 'importStation' });
-function askPass(confirmTwice) {
+function askPass(confirmTwice, info) {
   return new Promise(res => {
     $('#pTitle').textContent = confirmTwice ? '내 설정 저장 - 백업 비밀번호 정하기' : '설정 불러오기 - 백업 비밀번호';
     $('#pRow2').style.display = confirmTwice ? '' : 'none';
     $('#pPass1').value = $('#pPass2').value = ''; $('#pErr').textContent = '';
+    $('#pLabel').textContent = info ? info + '\n\n백업 비밀번호' : '백업 비밀번호 (4자 이상)'; $('#pLabel').style.whiteSpace = 'pre-wrap';
     $('#mPass').classList.add('show'); setTimeout(() => $('#pPass1').focus(), 50);
     const close = v => { $('#mPass').classList.remove('show'); $('#pOk').onclick = $('#pCancel').onclick = $('#pPass1').onkeydown = $('#pPass2').onkeydown = null; res(v); };
     const ok = () => {
@@ -627,7 +633,7 @@ function demoHost(m) {
     $('#demo').style.display = 'block';
     reply({ type: 'state', clientPaths: ['D:\\AKInteractive\\Gersang', 'D:\\AKInteractive\\Gersang2', 'D:\\AKInteractive\\Gersang3'],
       presets: [{ name: '프리셋 1', slots: ['sample1', 'sample2', 'sample3'] }, { name: '프리셋 2', slots: ['sample4', '', ''] }, { name: '프리셋 3', slots: ['', '', ''] }, { name: '프리셋 4', slots: ['', '', ''] }],
-      currentPreset: 0, deleteAfter: true, starterOk: true, appVersion: '1.4.0', uiScale: 1, version: { current: 34621, latest: 34622 },
+      currentPreset: 0, deleteAfter: true, starterOk: true, appVersion: '1.6.1', uiScale: 1, version: { current: 34621, latest: 34622 },
       accounts: [{ id: 'sample1', nick: '본캐', otp: true, hasPw: true }, { id: 'sample2', nick: '부캐1', otp: true, hasPw: true },
                  { id: 'sample3', nick: '부캐2', otp: true, hasPw: true }, { id: 'sample4', nick: '예시 계정', otp: false, hasPw: true }] });
     reply({ type: 'log', text: '거상 트리오 준비 완료', level: 'ok' });
