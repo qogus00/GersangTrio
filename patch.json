@@ -1,8 +1,8 @@
 {
- "version": "1.6.1",
+ "version": "1.7.0",
  "minVersion": "1.6.1",
  "files": {
-  "app/GersangTrio.ps1": "f57868bdfda228957d1a30dc3c938a14b6fe546e7275fe1ec3aa9f8b4cb07679",
+  "app/GersangTrio.ps1": "d7bf4467e807f1291937d35deac75309d259648a9bd4519adffb6e53c145cc2a",
   "app/fonts/noto-sans-kr-0-400-normal.woff2": "8bb06084ada54315545f0a93a0fecabfe21fb4fb8fc93fbedf515bf188e7f7df",
   "app/fonts/noto-sans-kr-0-700-normal.woff2": "52429bef278a4cbf00ca7030b68c67afc41d3fc972d8509c8d45fee85afb2f30",
   "app/fonts/noto-sans-kr-1-400-normal.woff2": "296be7fca256a675d2cc868d8d7928ef2127f2860d41179e1c5741d6ea2f6ca4",
@@ -252,11 +252,11 @@
   "app/fonts/noto-sans-kr-vietnamese-400-normal.woff2": "b8b0740b00d1c367f5f0902a0b12e9cc4dd7c026f2a085d03b2a99e10e946c32",
   "app/fonts/noto-sans-kr-vietnamese-700-normal.woff2": "25da07a33fa0d08b946186f8c73f1660a504b7cafb3d873a959042a393bd3e23",
   "app/fonts/noto-sans-kr.css": "283813c7e9e88e28536006971e3af35593ae894e5f6253ae897c25b6c167c9dc",
-  "app/patch-worker.ps1": "0759758bffbe4441bf556e44ad1815e799e12d672818131886ae54bef67e13c7",
+  "app/patch-worker.ps1": "ccc323dd7c2e9fa29c3dc2ffd014ca2219d8db8a2d21e148fa56f4cf0b9304a6",
   "app/trio.ico": "e1a88c6a08d9fd2896e3cb85188bdc741672f82dba93ef5458cf3f9e70e0a284",
-  "app/ui.html": "bf096e68ee90dfb9ee86534750d879437d45165250955bfb60825d9496ec9df9",
+  "app/ui.html": "043253b8cbca90153e09b402a4c29cd0aa4f2303c23eef328224b7db1a21f644",
   "app/update.json": "845cf29138e6c568b17f960e99c0c1d2deab461a5c4906568d55c16abea4080f",
-  "app/version.txt": "fdfe13d50cc583494b0bcd54861b89449ecc2337b3f763041f8334ccbd57d167",
+  "app/version.txt": "2c1940937d13777dc0f2c5a890921ff13e98b91a9e9d443a42651d8d0d8b448d",
   "사용설명.txt": "301c0e686ac9d6c18ec9ea33a40dfe953b7822bdcb886683a7ef061614e0c9ea"
  },
  "delete": [
