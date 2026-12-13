@@ -63,9 +63,12 @@ function Get-WebText([string]$url, [int]$timeoutMs = 6000) {
 function Get-LocalAppVersion {
     try { return [version]([IO.File]::ReadAllText((Join-Path $AppDir 'version.txt')).Trim()) } catch { return [version]'0.0.0' }
 }
-function Show-TopMessage([string]$text, [string]$title, [string]$buttons = 'OK', [string]$icon = 'Information') {
-    $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; StartPosition = 'Manual'; Location = (New-Object Drawing.Point(-32000, -32000)); Size = (New-Object Drawing.Size(1, 1)) }
-    $owner.Show()
+function Show-TopMessage([string]$text, [string]$title, [string]$buttons = 'OK', [string]$icon = 'Information', $at = $null) {
+    # 보이지 않는 '항상 위' 창을 주인으로 삼아 메시지 상자를 모든 창보다 앞에 띄움 ($at: 상자를 띄울 화면 위치)
+    $pos = $(if ($at) { $at } else { New-Object Drawing.Point(-32000, -32000) })
+    $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; FormBorderStyle = 'None'; Opacity = 0 }
+    $owner.StartPosition = 'Manual'; $owner.Location = $pos; $owner.Size = New-Object Drawing.Size(1, 1)
+    $owner.Show(); $owner.Activate()
     try { return [Windows.Forms.MessageBox]::Show($owner, $text, $title, $buttons, $icon) } finally { $owner.Close(); $owner.Dispose() }
 }
 function Show-WaitForm([string]$text) {
@@ -761,9 +764,8 @@ function On-Dialog($sender, $e) {
     $msg = [string]$e.Message
     $n = $slot.Index + 1
     if ($e.Kind -eq [Microsoft.Web.WebView2.Core.CoreWebView2ScriptDialogKind]::Confirm) {
-        $slot.DialogArgs = $e
-        $slot.Deferral = $e.GetDeferral()
-        Send-UI @{ type = 'confirm'; slot = $slot.Index; message = $msg }
+        # 확인창은 트리오 본창이 아니라 모든 창보다 앞에 띄움 (홈페이지 창에 가려지지 않게)
+        [void]$script:PageDialogs.Add(@{ Slot = $slot; Args = $e; Deferral = $e.GetDeferral(); Message = $msg; Confirm = $true })
         return
     }
     if ($msg -like '*5초 후에 재로그인*') {
@@ -780,6 +782,33 @@ function On-Dialog($sender, $e) {
     }
     else {
         Log "[${n}클라] 홈페이지 알림: $msg" 'warn'
+        if ($script:SessionForm.Visible) {   # 홈페이지 창을 보고 있을 때는 알림도 맨 앞 메시지 상자로 표시
+            [void]$script:PageDialogs.Add(@{ Slot = $slot; Args = $e; Deferral = $e.GetDeferral(); Message = $msg; Confirm = $false })
+        }
+    }
+}
+
+# 홈페이지 확인창·알림 표시 (타이머에서 하나씩 처리 - WebView2 이벤트 안에서 바로 띄우지 않음)
+$script:PageDialogs = New-Object Collections.ArrayList
+$script:PageDialogBusy = $false
+function Show-NextPageDialog {
+    if ($script:PageDialogBusy -or $script:PageDialogs.Count -eq 0) { return }
+    $d = $script:PageDialogs[0]; $script:PageDialogs.RemoveAt(0)
+    $script:PageDialogBusy = $true
+    try {
+        $f = $script:SessionForm
+        $at = $null
+        if ($f.Visible -and $f.WindowState -ne 'Minimized') { $at = New-Object Drawing.Point(($f.Left + [int]($f.Width / 2)), ($f.Top + [int]($f.Height / 3))) }
+        $title = "거상 홈페이지 - $($d.Slot.Index + 1)클라"
+        if ($d.Confirm) {
+            $ans = Show-TopMessage $d.Message $title 'OKCancel' 'Question' $at
+            if ($ans -eq 'OK') { try { $d.Args.Accept() } catch { } }
+        }
+        else { [void](Show-TopMessage $d.Message $title 'OK' 'Information' $at) }
+    } catch { Write-Log "홈페이지 메시지 표시 오류: $($_.Exception.Message)" }
+    finally {
+        try { $d.Deferral.Complete() } catch { }
+        $script:PageDialogBusy = $false
     }
 }
 
@@ -1392,6 +1421,7 @@ $Timer = New-Object Windows.Forms.Timer
 $Timer.Interval = 200
 $script:TickCount = 0
 $Timer.add_Tick({
+    try { Show-NextPageDialog } catch { }
     try {
         if ($script:ShowEvt.WaitOne(0)) { Show-Main }   # 실행 파일을 또 눌렀을 때 창 보이기
         Tick-Slots
