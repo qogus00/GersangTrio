@@ -187,6 +187,11 @@ html{touch-action:manipulation}
 .otp.full{border-color:var(--gold)}
 .otp.ok{border-color:var(--green);box-shadow:0 0 0 2px rgba(76,191,122,.25)}
 .otp.bad{border-color:var(--red);box-shadow:0 0 0 2px rgba(224,90,79,.3)}
+.presets .tab .srv{font-size:8.5px;margin-left:4px;padding:0 4px;border-radius:4px;background:#2a3d57;color:#9cc7f0;vertical-align:1px}
+.tabedit{width:96px;padding:2px 6px;font-size:10px}
+.pre-pick{display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap}
+.pre-pick button{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:3px 10px;cursor:pointer;font-size:10.5px}
+.pre-pick button.on{border-color:var(--gold);color:var(--gold2);font-weight:700}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2e3342;border-radius:5px;border:2px solid var(--panel)}
 </style>
 </head>
@@ -226,7 +231,7 @@ html{touch-action:manipulation}
   <div class="box">
     <h2>설정</h2>
     <div class="tabs" id="setTabs">
-      <button data-p="pAcc" class="on">계정</button><button data-p="pBackup">내 설정 저장·불러오기</button><button data-p="pPath">클라 경로</button><button data-p="pPatch">화면 · 패치</button>
+      <button data-p="pAcc" class="on">계정</button><button data-p="pBackup">내 설정 저장·불러오기</button><button data-p="pPath">프리셋 · 클라 경로</button><button data-p="pPatch">화면 · 패치</button>
     </div>
     <div class="body">
       <div class="pane on" id="pAcc">
@@ -256,12 +261,18 @@ html{touch-action:manipulation}
       </div>
 
       <div class="pane" id="pPath">
-        <div class="note">본클라(1클라)는 실제 거상 설치 폴더, 2·3클라는 본클라를 <b>바로가기(심볼릭 링크)</b>로 연결한 폴더입니다.
-          패치는 본클라에만 받고, 2·3클라는 링크라서 자동 반영됩니다. 처음 쓰거나 2·3클라 폴더가 없으면 <b>다클라 재구성</b>을 눌러 만들어주세요.</div>
-        <div class="field"><label>1클라 (본클라)</label><div class="pathrow"><input class="inp" id="path0" placeholder="D:\AKInteractive\Gersang"><button class="btn" data-pick="0">찾기</button></div></div>
-        <div class="field"><label>2클라</label><div class="pathrow"><input class="inp" id="path1" placeholder="D:\AKInteractive\Gersang2"><button class="btn" data-pick="1">찾기</button></div></div>
-        <div class="field"><label>3클라</label><div class="pathrow"><input class="inp" id="path2" placeholder="D:\AKInteractive\Gersang3"><button class="btn" data-pick="2">찾기</button></div></div>
-        <div style="display:flex;gap:8px"><button class="btn gold" id="btnPathSave">경로 저장</button><button class="btn" id="btnRebuild">다클라 재구성 (2·3클라 링크 다시 만들기)</button></div>
+        <div class="note">프리셋마다 <b>이름·서버(본섭/테섭)·클라 경로</b>를 따로 정할 수 있습니다. 예) 프리셋1 = 본섭 Gersang 폴더, 프리셋2 = 테섭 GerTest 폴더.<br>
+          2·3클라는 본클라를 <b>바로가기(심볼릭 링크)</b>로 연결한 폴더라 패치는 본클라에만 받으면 됩니다. 2·3클라 폴더가 없으면 <b>다클라 재구성</b>.</div>
+        <div class="pre-pick" id="prePick"></div>
+        <div class="grid2">
+          <div class="field"><label>프리셋 이름</label><input class="inp" id="preName" maxlength="12"></div>
+          <div class="field"><label>서버</label><div class="seg" id="srvSeg"><button data-v="main">본섭</button><button data-v="test">테섭</button></div></div>
+        </div>
+        <div class="field"><label>1클라 (본클라)</label><div class="pathrow"><input class="inp" id="path0"><button class="btn" data-pick="0">찾기</button></div></div>
+        <div class="field"><label>2클라</label><div class="pathrow"><input class="inp" id="path1"><button class="btn" data-pick="1">찾기</button></div></div>
+        <div class="field"><label>3클라</label><div class="pathrow"><input class="inp" id="path2"><button class="btn" data-pick="2">찾기</button></div></div>
+        <label class="check" style="margin-bottom:8px"><input type="checkbox" id="applyAll"> 모든 프리셋에 같은 서버·경로 적용</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn gold" id="btnPathSave">이 프리셋 저장</button><button class="btn" id="btnRebuild">다클라 재구성 (이 프리셋)</button></div>
       </div>
 
       <div class="pane" id="pPatch">
@@ -356,7 +367,8 @@ function onMsg(m) {
       [0, 1, 2].forEach(paintOtp);
       renderGo(); if (m.total) toast(`접속 완료 ${m.ok} / ${m.total}`, m.ok === m.total ? 'ok' : 'warn'); break;
     case 'running': S.running = m.slots; $$('.slot').forEach((el, i) => el.classList.toggle('running', !!S.running[i])); break;
-    case 'folder': $(`#path${m.slot}`).value = m.path; break;
+    case 'folder': $(`#path${m.slot}`).value = m.path;
+      if (m.slot === 0 && /gertest/i.test(m.path)) { editSrv = 'test'; paintSrv(); } break;
     case 'job': showJob(m); break;
     case 'jobDone':
       S.job = null; $('#job').classList.remove('show'); if (m.version) S.version = m.version; renderVersion(); setJobButtons(false);
@@ -382,13 +394,26 @@ function renderAll() { renderPresets(); renderSlots(); renderVersion(); renderAc
 function renderPresets() {
   const el = $('#presets'); el.innerHTML = '';
   S.presets.forEach((p, i) => {
-    const b = document.createElement('button'); b.className = 'tab' + (i === S.currentPreset ? ' on' : ''); b.textContent = p.name;
-    b.title = '더블클릭하면 이름을 바꿀 수 있습니다';
-    b.onclick = () => { if (S.busyRun) return; S.currentPreset = i; savePresets(); renderAll(); };
-    b.ondblclick = () => { const n = prompt('프리셋 이름', p.name); if (n && n.trim()) { p.name = n.trim().slice(0, 12); savePresets(); renderPresets(); } };
+    const b = document.createElement('button'); b.className = 'tab' + (i === S.currentPreset ? ' on' : '');
+    b.innerHTML = esc(p.name) + (p.server === 'test' && !/테섭|테스트/.test(p.name) ? '<span class="srv">테섭</span>' : '');
+    b.title = '더블클릭 또는 우클릭: 이름 바꾸기';
+    b.onclick = () => { if (S.busyRun || i === S.currentPreset) return; S.currentPreset = i; S.verified = [null, null, null]; savePresets(); renderAll(); };
+    b.ondblclick = b.oncontextmenu = e => { e.preventDefault(); renamePreset(i, b); };
     el.appendChild(b);
   });
-  const h = document.createElement('span'); h.className = 'hint'; h.textContent = '더블클릭: 이름 변경'; el.appendChild(h);
+}
+
+function renamePreset(i, tab) {
+  const p = S.presets[i];
+  const inp = document.createElement('input');
+  inp.className = 'inp tabedit'; inp.value = p.name; inp.maxLength = 12;
+  tab.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = save => { if (done) return; done = true;
+    if (save && inp.value.trim()) { p.name = inp.value.trim().slice(0, 12); savePresets(); }
+    renderPresets(); renderPathEditor(); };
+  inp.onkeydown = e => { if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); };
+  inp.onblur = () => finish(true);
 }
 
 function renderSlots() {
@@ -463,7 +488,8 @@ function renderVersion() {
   if (v.latest == null) { $('#verText').innerHTML = S.job && S.job.mode === 'version' ? '버전 확인 중…' : '버전 정보 없음'; $('#btnPatch').style.display = 'none'; return; }
   const need = v.current != null && v.current !== v.latest;
   chip.classList.add(need ? 'need' : 'ok');
-  $('#verText').innerHTML = need ? `<b>${v.current ?? '?'}</b>→<b>${v.latest}</b> 패치 필요` : `최신 <b>${v.latest}</b>`;
+  const sv = (preset().server === 'test') ? '테섭 ' : '';
+  $('#verText').innerHTML = need ? `${sv}<b>${v.current ?? '?'}</b>→<b>${v.latest}</b> 패치 필요` : `${sv}최신 <b>${v.latest}</b>`;
   $('#btnPatch').style.display = need ? '' : 'none';
   $('#starterNote').innerHTML = S.starterOk ? '거상 게임 스타터: <b>설치됨</b>' : '거상 게임 스타터: <b style="color:#f0a49d">설치 안 됨</b> — 거상 홈페이지 자료실에서 GersangGameStarter 를 설치해주세요.';
 }
@@ -517,7 +543,23 @@ function editAcc(a) {
   $('#pwHint').textContent = a ? '(비워두면 기존 비밀번호 유지)' : '';
   $('#fId').focus();
 }
-function renderPaths() { for (let i = 0; i < 3; i++) $(`#path${i}`).value = S.clientPaths[i] || ''; }
+let editPre = 0, editSrv = 'main';
+function renderPaths() { editPre = S.currentPreset; renderPathEditor(); }
+function renderPathEditor() {
+  const pk = $('#prePick'); if (!pk) return; pk.innerHTML = '';
+  S.presets.forEach((p, i) => { const b = document.createElement('button'); b.className = i === editPre ? 'on' : '';
+    b.textContent = p.name + (p.server === 'test' && !/테섭|테스트/.test(p.name) ? ' (테섭)' : ''); b.onclick = () => { editPre = i; renderPathEditor(); }; pk.appendChild(b); });
+  const p = S.presets[editPre] || {}; const cp = p.clientPaths || ['', '', ''];
+  editSrv = p.server === 'test' ? 'test' : 'main';
+  $('#preName').value = p.name || '';
+  for (let i = 0; i < 3; i++) $(`#path${i}`).value = cp[i] || '';
+  paintSrv();
+}
+function paintSrv() {
+  $$('#srvSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === editSrv));
+  const base = editSrv === 'test' ? 'GerTest' : 'Gersang';
+  for (let i = 0; i < 3; i++) $(`#path${i}`).placeholder = `D:\\AKInteractive\\${base}${i ? i + 1 : ''}`;
+}
 
 /* ── 동작 ── */
 function savePresets() { send({ cmd: 'savePresets', presets: S.presets, currentPreset: S.currentPreset }); }
@@ -590,8 +632,9 @@ $('#logHead').onclick = () => { const w = $('.logwrap'); w.classList.toggle('fol
 $('#btnPatch').onclick = $('#btnPatch2').onclick = () => send({ cmd: 'patch' });
 $('#btnPatchForce').onclick = () => ask('다시 패치', '최신 버전이어도 마지막 패치 파일을 다시 받아 적용합니다. 진행할까요?').then(y => y && send({ cmd: 'patch', force: true }));
 $('#btnCheckVer').onclick = () => send({ cmd: 'checkVersion' });
-$('#btnRebuild').onclick = () => ask('다클라 재구성', '2·3클라 폴더를 본클라 링크로 다시 만듭니다.\n(각 클라의 Assets\\Config 설정은 유지됩니다)\n진행할까요?').then(y => y && send({ cmd: 'rebuild' }));
-$('#btnSettings').onclick = () => { editAcc(null); $('#mSettings').classList.add('show'); };
+$('#btnRebuild').onclick = () => ask('다클라 재구성', `'${S.presets[editPre].name}' 프리셋의 2·3클라 폴더를 본클라 링크로 다시 만듭니다.\n(각 클라의 Assets\\Config 설정은 유지됩니다)\n진행할까요?`).then(y => y && send({ cmd: 'rebuild', preset: editPre }));
+$$('#srvSeg button').forEach(b => b.onclick = () => { editSrv = b.dataset.v; paintSrv(); });
+$('#btnSettings').onclick = () => { editAcc(null); editPre = S.currentPreset; renderPathEditor(); $('#mSettings').classList.add('show'); };
 $$('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).classList.remove('show'));
 $$('#setTabs button').forEach(b => b.onclick = () => { $$('#setTabs button').forEach(x => x.classList.toggle('on', x === b)); $$('.pane').forEach(p => p.classList.toggle('on', p.id === b.dataset.p)); });
 $('#btnImport').onclick = () => send({ cmd: 'importStation' });
@@ -621,7 +664,8 @@ $('#btnAccSave').onclick = () => {
   $('#fPw').value = ''; editAcc(null);
 };
 $$('[data-pick]').forEach(b => b.onclick = () => send({ cmd: 'pickFolder', slot: +b.dataset.pick }));
-$('#btnPathSave').onclick = () => send({ cmd: 'savePaths', clientPaths: [0, 1, 2].map(i => $(`#path${i}`).value.trim()) });
+$('#btnPathSave').onclick = () => send({ cmd: 'savePaths', preset: editPre, name: $('#preName').value.trim(), server: editSrv,
+  applyAll: $('#applyAll').checked, clientPaths: [0, 1, 2].map(i => $(`#path${i}`).value.trim()) });
 $('#optDelete').onchange = () => send({ cmd: 'saveOptions', deleteAfter: $('#optDelete').checked });
 $('#optFollow').onchange = () => send({ cmd: 'saveOptions', followDisplay: $('#optFollow').checked });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('.modal.show').forEach(m => { if (m.id !== 'mConfirm' && m.id !== 'mPass') m.classList.remove('show'); }); });
@@ -632,8 +676,8 @@ function demoHost(m) {
   if (m.cmd === 'init') {
     $('#demo').style.display = 'block';
     reply({ type: 'state', clientPaths: ['D:\\AKInteractive\\Gersang', 'D:\\AKInteractive\\Gersang2', 'D:\\AKInteractive\\Gersang3'],
-      presets: [{ name: '프리셋 1', slots: ['sample1', 'sample2', 'sample3'] }, { name: '프리셋 2', slots: ['sample4', '', ''] }, { name: '프리셋 3', slots: ['', '', ''] }, { name: '프리셋 4', slots: ['', '', ''] }],
-      currentPreset: 0, deleteAfter: true, starterOk: true, appVersion: '1.6.1', uiScale: 1, version: { current: 34621, latest: 34622 },
+      presets: [{ name: '본섭', server: 'main', clientPaths: ['D:\\AKInteractive\\Gersang', 'D:\\AKInteractive\\Gersang2', 'D:\\AKInteractive\\Gersang3'], slots: ['sample1', 'sample2', 'sample3'] }, { name: '테섭', server: 'test', clientPaths: ['D:\\AKInteractive\\GerTest', 'D:\\AKInteractive\\GerTest2', 'D:\\AKInteractive\\GerTest3'], slots: ['sample4', '', ''] }, { name: '프리셋 3', slots: ['', '', ''] }, { name: '프리셋 4', slots: ['', '', ''] }],
+      currentPreset: 0, deleteAfter: true, starterOk: true, appVersion: '1.7.0', uiScale: 1, version: { current: 34621, latest: 34622 },
       accounts: [{ id: 'sample1', nick: '본캐', otp: true, hasPw: true }, { id: 'sample2', nick: '부캐1', otp: true, hasPw: true },
                  { id: 'sample3', nick: '부캐2', otp: true, hasPw: true }, { id: 'sample4', nick: '예시 계정', otp: false, hasPw: true }] });
     reply({ type: 'log', text: '거상 트리오 준비 완료', level: 'ok' });

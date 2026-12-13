@@ -9,7 +9,7 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Net.ServicePointManager]::DefaultConnectionLimit = 16   # 동시 다운로드 허용
 $UA = 'Mozilla/4.0 (compatible; MSIE 8.0)'
-$Server = 'Gersang_Server'
+$Server = $(if ($P.Server) { [string]$P.Server } else { 'Gersang_Server' })   # 본섭 Gersang_Server / 테섭 Test_Server
 $UrlInfo  = "https://akgersang.xdn.kinxcdn.com/Gersang/Patch/$Server/Client_info_File/"
 $UrlPatch = "https://akgersang.xdn.kinxcdn.com/Gersang/Patch/$Server/Client_Patch_File/"
 $UrlVsn   = "https://akgersang.xdn.kinxcdn.com/Gersang/Patch/$Server/Client_Patch_File/Online/vsn.dat.gsz"
@@ -206,7 +206,7 @@ function Run-Patch {
 
     $patchRoot = Join-Path $P.DataDir 'patch'
     $infoDir = Join-Path $patchRoot 'info'
-    $fileDir = Join-Path $patchRoot "Main_$cur-$lat"
+    $fileDir = Join-Path $patchRoot "$($Server)_$cur-$lat"
     [void][IO.Directory]::CreateDirectory($infoDir); [void][IO.Directory]::CreateDirectory($fileDir)
 
     Say 5 "패치 목록 받는 중... ($cur → $lat)"
@@ -217,7 +217,7 @@ function Run-Patch {
             $r = $h.GetAsync($UrlInfo + $v).GetAwaiter().GetResult()
             if (-not $r.IsSuccessStatusCode) { continue }
             $bytes = $r.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
-            $f = Join-Path $infoDir "Main_$v.txt"
+            $f = Join-Path $infoDir "$($Server)_$v.txt"
             [IO.File]::WriteAllBytes($f, $bytes)
             $infos += $f
         }

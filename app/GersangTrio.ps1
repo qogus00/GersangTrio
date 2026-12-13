@@ -284,14 +284,38 @@ function New-DefaultSettings {
     @{
         clientPaths   = @('', '', '')
         accounts      = (New-Object Collections.ArrayList)
-        presets       = @(1..4 | ForEach-Object { @{ name = "프리셋 $_"; slots = @('', '', '') } })
+        presets       = @(1..4 | ForEach-Object { @{ name = "프리셋 $_"; slots = @('', '', ''); clientPaths = @('', '', ''); server = 'main' } })
+        server        = 'main'
         currentPreset = 0
         deleteAfter   = $true
         autoLaunch    = $true
         uiScale       = 1.0
         followDisplay = $true
         lastAccounts  = @('', '', '')
+        lastByPath    = @{}
         sessions      = @('', '', '')
+    }
+}
+
+function Get-ServerInfo([string]$server) {
+    if ($server -eq 'test') { return @{ Name = '테섭'; Ini = 'GerSangKRTest.ini'; Reg = 'TestPath'; Socket = 'test'; Patch = 'Test_Server' } }
+    return @{ Name = '본섭'; Ini = 'GerSangKR.ini'; Reg = 'InstallPath'; Socket = 'main'; Patch = 'Gersang_Server' }
+}
+function Detect-Server([string]$path) {   # 폴더 안의 ini 로 본섭/테섭 판별
+    if ($path -and (Test-Path (Join-Path $path 'GerSangKRTest.ini')) -and -not (Test-Path (Join-Path $path 'GerSangKR.ini'))) { return 'test' }
+    if ($path -and (Test-Path (Join-Path $path 'GerSangKR.ini'))) { return 'main' }
+    return $null
+}
+
+function To-Paths3($arr) {
+    $a = @($arr)
+    return @(0..2 | ForEach-Object { if ($_ -lt $a.Count -and $a[$_]) { [string]$a[$_] } else { '' } })
+}
+# 프리셋마다 클라 경로를 따로 가짐 (비어 있으면 기존 공통 경로로 채움)
+function Normalize-Presets($s) {
+    foreach ($pr in $s.presets) {
+        if (-not $pr.clientPaths -or -not (@($pr.clientPaths) -join '')) { $pr.clientPaths = @($s.clientPaths) }
+        else { $pr.clientPaths = To-Paths3 $pr.clientPaths }
     }
 }
 
@@ -310,8 +334,8 @@ function Load-Settings {
                 $i = $_
                 if ($i -lt $ps.Count -and $ps[$i]) {
                     $sl = @($ps[$i].slots)
-                    @{ name = [string]$ps[$i].name; slots = @(0..2 | ForEach-Object { if ($_ -lt $sl.Count -and $sl[$_]) { [string]$sl[$_] } else { '' } }) }
-                } else { @{ name = "프리셋 $($i+1)"; slots = @('', '', '') } }
+                    @{ name = [string]$ps[$i].name; slots = @(0..2 | ForEach-Object { if ($_ -lt $sl.Count -and $sl[$_]) { [string]$sl[$_] } else { '' } }); clientPaths = $(if ($ps[$i].clientPaths) { To-Paths3 $ps[$i].clientPaths } else { $null }); server = $(if ($ps[$i].server -eq 'test') { 'test' } else { 'main' }) }
+                } else { @{ name = "프리셋 $($i+1)"; slots = @('', '', ''); clientPaths = $null; server = 'main' } }
             })
         }
         if ($null -ne $j.currentPreset) { $s.currentPreset = [int]$j.currentPreset }
@@ -320,9 +344,22 @@ function Load-Settings {
         if ($null -ne $j.uiScale) { $s.uiScale = [double]$j.uiScale }
         if ($null -ne $j.followDisplay) { $s.followDisplay = [bool]$j.followDisplay }
         if ($j.sessions) { $se = @($j.sessions); $s.sessions = @(0..2 | ForEach-Object { if ($_ -lt $se.Count -and $se[$_]) { [string]$se[$_] } else { '' } }) }
+        if ($j.lastByPath) { foreach ($pp in $j.lastByPath.PSObject.Properties) { $s.lastByPath[$pp.Name] = [string]$pp.Value } }
         if ($j.lastAccounts) { $la = @($j.lastAccounts); $s.lastAccounts = @(0..2 | ForEach-Object { if ($_ -lt $la.Count -and $la[$_]) { [string]$la[$_] } else { '' } }) }
     } catch { Write-Log "설정 읽기 실패: $($_.Exception.Message)" }
+    if ($s.currentPreset -lt 0 -or $s.currentPreset -gt 3) { $s.currentPreset = 0 }
+    Normalize-Presets $s
+    # 예전 '클라 번호별' 화면 설정 기록 → '폴더별' 기록으로 옮김
+    for ($i = 0; $i -lt 3; $i++) { if ($s.lastAccounts[$i] -and $s.clientPaths[$i] -and -not $s.lastByPath.ContainsKey($s.clientPaths[$i].ToLower())) { $s.lastByPath[$s.clientPaths[$i].ToLower()] = $s.lastAccounts[$i] } }
+    foreach ($pr in $s.presets) { if ($pr.server -ne 'test') { $pr.server = 'main' } }
+    $s.clientPaths = @($s.presets[$s.currentPreset].clientPaths)   # 지금 쓰는 경로 = 선택된 프리셋의 경로
+    $s.server = $s.presets[$s.currentPreset].server
     return $s
+}
+function Sync-ActivePaths {
+    $script:Settings.clientPaths = @($script:Settings.presets[$script:Settings.currentPreset].clientPaths)
+    $script:Settings.server = [string]$script:Settings.presets[$script:Settings.currentPreset].server
+    $script:PidDir = @{}; $script:RunningPrev = ''
 }
 
 function Save-Settings {
@@ -377,8 +414,8 @@ function Send-State {
         deleteAfter = $script:Settings.deleteAfter
         autoLaunch = $script:Settings.autoLaunch
         uiScale = $script:Settings.uiScale
+        server = $script:Settings.server
         followDisplay = $script:Settings.followDisplay
-        lastAccounts = $script:Settings.lastAccounts
         accounts = $accs
         version = $script:Version
         starterOk = [bool](Get-StarterPath)
@@ -404,9 +441,10 @@ function Import-StationConfig([string]$path) {
         if ($exist) { if ($pw) { $exist.pw = $pw }; if ($nick) { $exist.nick = $nick } }
         else { [void]$script:Settings.accounts.Add(@{ id = $id; pw = $pw; nick = $(if ($nick) { $nick } else { $id }); otp = $true }); $added++ }
     }
-    foreach ($i in 1..3) {
-        $p = [string]$map["client_path_$i"]
-        if ($p) { $script:Settings.clientPaths[$i - 1] = Get-FullPath $p }
+    $imp = @(1..3 | ForEach-Object { $p = [string]$map["client_path_$_"]; if ($p) { Get-FullPath $p } else { '' } })
+    if ($imp -join '') {
+        foreach ($pr in $script:Settings.presets) { if (-not (@($pr.clientPaths) -join '')) { $pr.clientPaths = @($imp) } }
+        $script:Settings.presets[$script:Settings.currentPreset].clientPaths = @($imp)
     }
     foreach ($pi in 1..4) {
         $v = [string]$map["current_comboBox_index_preset_$pi"]
@@ -418,6 +456,19 @@ function Import-StationConfig([string]$path) {
         })
     }
     $cp = 0; if ([int]::TryParse([string]$map['current_preset'], [ref]$cp) -and $cp -ge 1 -and $cp -le 4) { $script:Settings.currentPreset = $cp - 1 }
+    if ($imp -join '') { $script:Settings.presets[$script:Settings.currentPreset].clientPaths = @($imp); $script:Settings.presets[$script:Settings.currentPreset].server = 'main' }
+    # 거상스테이션의 테섭 경로 → 본섭 경로와 같은 빈 프리셋(또는 마지막 프리셋)에 테섭으로 등록
+    $impT = @(1..3 | ForEach-Object { $p = [string]$map["client_path_test_$_"]; if ($p) { Get-FullPath $p } else { '' } })
+    if ($impT -join '') {
+        $tgt = $null
+        foreach ($pr in $script:Settings.presets) { if ($pr.server -eq 'test') { $tgt = $pr; break } }
+        if (-not $tgt) { for ($k = 3; $k -ge 0; $k--) { if ($k -ne $script:Settings.currentPreset -and -not (@($script:Settings.presets[$k].slots) -join '')) { $tgt = $script:Settings.presets[$k]; break } } }
+        if (-not $tgt) { $tgt = $script:Settings.presets[3] }
+        $tgt.clientPaths = @($impT); $tgt.server = 'test'
+        if ($tgt.name -like '프리셋 *') { $tgt.name = '테섭' }
+        Log "거상스테이션의 테섭 클라 경로를 '$($tgt.name)' 프리셋에 등록했습니다." 'ok'
+    }
+    Sync-ActivePaths
     Save-Settings
     $msg = "거상스테이션 설정을 가져왔습니다. (새 계정 $added개, 클라 경로·프리셋 포함)"
     if ($badPw) { $msg += " / 비밀번호 $badPw개는 이 PC에서 풀 수 없어 다시 입력이 필요합니다." }
@@ -483,16 +534,16 @@ function Import-Backup([string]$path, [string]$pass) {
         else { [void]$script:Settings.accounts.Add(@{ id = [string]$a.id; pw = $enc; nick = [string]$a.nick; otp = [bool]$a.otp }) }
         $n++
     }
-    $cp = @($j.clientPaths)
-    for ($i = 0; $i -lt 3; $i++) { if ($i -lt $cp.Count -and $cp[$i]) { $script:Settings.clientPaths[$i] = Get-FullPath ([string]$cp[$i]) } }
+    $glob = @((To-Paths3 $j.clientPaths) | ForEach-Object { Get-FullPath $_ })
     if ($j.presets) {
         $ps = @($j.presets)
         for ($i = 0; $i -lt 4 -and $i -lt $ps.Count; $i++) {
-            $sl = @($ps[$i].slots)
-            $script:Settings.presets[$i] = @{ name = [string]$ps[$i].name; slots = @(0..2 | ForEach-Object { if ($_ -lt $sl.Count -and $sl[$_]) { [string]$sl[$_] } else { '' } }) }
+            $pp = $(if ($ps[$i].clientPaths -and (@($ps[$i].clientPaths) -join '')) { @((To-Paths3 $ps[$i].clientPaths) | ForEach-Object { Get-FullPath $_ }) } else { $glob })
+            $script:Settings.presets[$i] = @{ name = [string]$ps[$i].name; slots = To-Paths3 $ps[$i].slots; clientPaths = @($pp); server = $(if ($ps[$i].server -eq 'test') { 'test' } else { 'main' }) }
         }
     }
     if ($null -ne $j.currentPreset) { $script:Settings.currentPreset = [int]$j.currentPreset }
+    Sync-ActivePaths
     if ($null -ne $j.deleteAfter) { $script:Settings.deleteAfter = [bool]$j.deleteAfter }
     Save-Settings
     Log "설정 파일을 불러왔습니다 (계정 $n개, $($f.created) 저장본)" 'ok'
@@ -509,7 +560,8 @@ function Test-ClientPath([int]$i) {
     if ([string]::IsNullOrWhiteSpace($p)) { return '클라 경로가 지정되지 않았습니다' }
     if (-not (Test-Path (Join-Path $p 'Run.exe'))) { return "Run.exe 가 없습니다 ($p)" }
     if (-not (Test-Path (Join-Path $p 'Online\Map'))) { return "Online\Map 폴더가 없습니다 ($p)" }
-    if (-not (Test-Path (Join-Path $p 'GerSangKR.ini'))) { return "본섭 클라 경로가 아닙니다 ($p)" }
+    $si = Get-ServerInfo $script:Settings.server
+    if (-not (Test-Path (Join-Path $p $si.Ini))) { return "$($si.Name) 클라 경로가 아닙니다 ($p) - 설정에서 프리셋의 서버(본섭/테섭)를 확인해주세요" }
     return $null
 }
 
@@ -861,12 +913,13 @@ function Mirror-Dir([string]$src, [string]$dst) {
 }
 function Sync-DisplayProfiles($targets) {
     if (-not $script:Settings.followDisplay) { return }
-    $last = $script:Settings.lastAccounts
+    $last = $script:Settings.lastByPath
     $plan = @()
     foreach ($sl in $targets) {
         $i = $sl.Index; $cfg = Get-ConfigDir $i
         if (-not [IO.Directory]::Exists($cfg) -or (([IO.File]::GetAttributes($cfg) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { continue }
-        $plan += @{ I = $i; Cfg = $cfg; Prev = [string]$last[$i]; Next = [string]$sl.Account.id }
+        $key = $script:Settings.clientPaths[$i].ToLower()
+        $plan += @{ I = $i; Key = $key; Cfg = $cfg; Prev = [string]$last[$key]; Next = [string]$sl.Account.id }
     }
     # ① 저장
     foreach ($p in $plan) {
@@ -883,10 +936,9 @@ function Sync-DisplayProfiles($targets) {
                 Mirror-Dir $p.Cfg $prof   # 처음 보는 계정: 지금 이 클라 설정을 그 계정의 설정으로 등록
                 Log ("[{0}클라] {1} 계정 화면 설정 처음 등록 (현재 {0}클라 설정 기준)" -f ($p.I + 1), $p.Next)
             }
-            $last[$p.I] = $p.Next
+            $last[$p.Key] = $p.Next
         } catch { Log ("[{0}클라] 화면 설정 적용 실패: {1}" -f ($p.I + 1), $_.Exception.Message) 'warn' }
     }
-    $script:Settings.lastAccounts = $last
     Save-Settings
 }
 
@@ -901,11 +953,12 @@ function Launch-Slot($slot) {
     $path = $script:Settings.clientPaths[$slot.Index]
     $key = 'HKCU:\SOFTWARE\JOYON\Gersang\Korean'
     if (-not (Test-Path $key)) { [void](New-Item -Path $key -Force) }
-    Set-ItemProperty -Path $key -Name 'InstallPath' -Value $path   # 스타터가 이 경로의 클라를 실행
-    Invoke-Js $slot "try{ if(typeof socketStart==='function'){ startRetry = setTimeout(""socketStart('main')"", 2000); } else { chrome.webview.postMessage({t:'err',m:'게임 실행 함수(socketStart)를 찾지 못했습니다'}); } }catch(e){chrome.webview.postMessage({t:'err',m:String(e)})}"
+    $si = Get-ServerInfo $script:Settings.server
+    Set-ItemProperty -Path $key -Name $si.Reg -Value $path   # 스타터가 이 경로의 클라를 실행 (본섭 InstallPath / 테섭 TestPath)
+    Invoke-Js $slot "try{ if(typeof socketStart==='function'){ startRetry = setTimeout(""socketStart('$($si.Socket)')"", 2000); } else { chrome.webview.postMessage({t:'err',m:'게임 실행 함수(socketStart)를 찾지 못했습니다'}); } }catch(e){chrome.webview.postMessage({t:'err',m:String(e)})}"
     $proc = Start-Process -FilePath (Get-StarterPath) -PassThru
     Set-SlotState $slot 'launching'
-    Log ("[{0}클라] 게임 실행 ({1})" -f ($slot.Index + 1), $path)
+    Log ("[{0}클라] {1} 게임 실행 ({2})" -f ($slot.Index + 1), $si.Name, $path)
     $script:Run.Current = @{ Slot = $slot; Proc = $proc; T0 = [datetime]::Now; SeenAt = $null }
 }
 
@@ -1052,9 +1105,10 @@ function Stop-Run {
 #  패치 / 버전 확인 / 다클라 재구성 (별도 스레드)
 # ─────────────────────────────────────────────────────────────
 $script:Job = $null
-function Start-Worker([string]$mode, [bool]$force = $false) {
+function Start-Worker([string]$mode, [bool]$force = $false, $paths = $null, [string]$server = '') {
     if ($script:Job) { Toast '다른 작업이 진행 중입니다.' 'warn'; return }
-    if (-not $script:Settings.clientPaths[0]) { Toast '먼저 설정에서 본클라 경로를 지정해주세요.' 'warn'; return }
+    if (-not $paths) { $paths = $script:Settings.clientPaths }
+    if (-not $paths[0]) { Toast '먼저 설정에서 본클라 경로를 지정해주세요.' 'warn'; return }
     if ($mode -ne 'version') {
         if (@(Get-Process -Name Gersang -ErrorAction SilentlyContinue).Count -gt 0) { Toast '거상이 실행 중입니다. 게임을 모두 종료한 뒤 진행해주세요.' 'err'; return }
         $err = Test-ClientPath 0
@@ -1062,7 +1116,8 @@ function Start-Worker([string]$mode, [bool]$force = $false) {
     }
     $status = [hashtable]::Synchronized(@{ Pct = 0; Text = '시작'; Done = $false; Ok = $false; Error = $null; Current = $null; Latest = $null
             Log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)) })
-    $p = @{ Mode = $mode; ClientPaths = @($script:Settings.clientPaths | ForEach-Object { Get-FullPath $_ }); DataDir = $DataDir; Force = $force; DeleteAfter = [bool]$script:Settings.deleteAfter }
+    if (-not $server) { $server = $script:Settings.server }
+    $p = @{ Mode = $mode; Server = (Get-ServerInfo $server).Patch; ClientPaths = @($paths | ForEach-Object { Get-FullPath $_ }); DataDir = $DataDir; Force = $force; DeleteAfter = [bool]$script:Settings.deleteAfter }
     $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
     $ps = [powershell]::Create(); $ps.Runspace = $rs
     [void]$ps.AddScript([IO.File]::ReadAllText($WorkerPath, [Text.Encoding]::UTF8)).AddArgument($status).AddArgument($p)
@@ -1115,19 +1170,42 @@ function On-UiMessage($m) {
             $script:RunningPrev = ''; if ($script:Settings.clientPaths[0]) { Start-Worker 'version' } }
         'savePresets' {
             $ps = @($m.presets)
-            $script:Settings.presets = @(0..3 | ForEach-Object {
-                $sl = @($ps[$_].slots)
-                @{ name = [string]$ps[$_].name; slots = @(0..2 | ForEach-Object { if ($sl[$_]) { [string]$sl[$_] } else { '' } }) }
-            })
+            $old = $script:Settings.currentPreset
+            for ($k = 0; $k -lt 4 -and $k -lt $ps.Count; $k++) {
+                $pr = $script:Settings.presets[$k]
+                $nm = ([string]$ps[$k].name).Trim()
+                if ($nm) { $pr.name = $nm.Substring(0, [Math]::Min(12, $nm.Length)) }
+                $pr.slots = To-Paths3 $ps[$k].slots
+            }
             $script:Settings.currentPreset = [int]$m.currentPreset
             Save-Settings
+            if ($old -ne $script:Settings.currentPreset) {   # 프리셋 전환 → 그 프리셋의 클라 경로로
+                $prevMain = $script:Settings.clientPaths[0] + '|' + $script:Settings.server
+                Sync-ActivePaths; Send-State
+                if ($script:Settings.clientPaths[0] -and (($script:Settings.clientPaths[0] + '|' + $script:Settings.server) -ne $prevMain)) { $script:Version = @{ current = $null; latest = $null }; Start-Worker 'version' }
+            }
             Send-SessionState
         }
-        'savePaths' {
+        'savePaths' {   # 프리셋별 이름·클라 경로 저장
+            $k = $(if ($null -ne $m.preset) { [int]$m.preset } else { $script:Settings.currentPreset })
+            $pr = $script:Settings.presets[$k]
             $cp = @($m.clientPaths)
-            $script:Settings.clientPaths = @(0..2 | ForEach-Object { Get-FullPath ([string]$cp[$_]) })
-            Save-Settings; Send-State; $script:RunningPrev = ''
-            if ($script:Settings.clientPaths[0]) { Start-Worker 'version' }
+            $pr.clientPaths = @(0..2 | ForEach-Object { Get-FullPath ([string]$cp[$_]) })
+            $nm = ([string]$m.name).Trim(); if ($nm) { $pr.name = $nm.Substring(0, [Math]::Min(12, $nm.Length)) }
+            $pr.server = $(if ([string]$m.server -eq 'test') { 'test' } else { 'main' })
+            $det = Detect-Server $pr.clientPaths[0]
+            if ($det -and $det -ne $pr.server) {
+                $pr.server = $det
+                Toast ("본클라 폴더가 {0} 클라이언트라서 서버를 '{0}'으로 맞췄습니다." -f (Get-ServerInfo $det).Name) 'warn'
+            }
+            if ([bool]$m.applyAll) { foreach ($o in $script:Settings.presets) { $o.clientPaths = @($pr.clientPaths); $o.server = $pr.server } }
+            Save-Settings
+            if ($k -eq $script:Settings.currentPreset -or [bool]$m.applyAll) {
+                Sync-ActivePaths
+                if ($script:Settings.clientPaths[0]) { $script:Version = @{ current = $null; latest = $null }; Start-Worker 'version' }
+            }
+            Send-State
+            Log ("'{0}' 프리셋: {1} / {2}" -f $pr.name, (Get-ServerInfo $pr.server).Name, (($pr.clientPaths | Where-Object { $_ }) -join ', ')) 'ok'
         }
         'saveOptions' {
             if ($null -ne $m.deleteAfter) { $script:Settings.deleteAfter = [bool]$m.deleteAfter }
@@ -1208,7 +1286,10 @@ function On-UiMessage($m) {
         'setScale' { $script:Settings.uiScale = [double]$m.scale; Apply-Scale $script:Settings.uiScale; Save-Settings }
         'checkVersion' { Start-Worker 'version' }
         'patch' { Start-Worker 'patch' ([bool]$m.force) }
-        'rebuild' { Start-Worker 'rebuild' }
+        'rebuild' {
+            $pr = $(if ($null -ne $m.preset) { $script:Settings.presets[[int]$m.preset] } else { $script:Settings.presets[$script:Settings.currentPreset] })
+            Start-Worker 'rebuild' $false $pr.clientPaths $pr.server
+        }
         'run' { Start-Run $m.slots $m.otps }
         'prelogin' { Start-PreLogin ([int]$m.slot) ([string]$m.code) }
         'otp' {
