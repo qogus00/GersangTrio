@@ -1,8 +1,8 @@
 {
- "version": "1.7.0",
+ "version": "1.7.1",
  "minVersion": "1.6.1",
  "files": {
-  "app/GersangTrio.ps1": "d7bf4467e807f1291937d35deac75309d259648a9bd4519adffb6e53c145cc2a",
+  "app/GersangTrio.ps1": "d8590e5b28d6c48f3e9b72d01510b79a2e9fd60cd2f05615a36946ba1fc315a7",
   "app/fonts/noto-sans-kr-0-400-normal.woff2": "8bb06084ada54315545f0a93a0fecabfe21fb4fb8fc93fbedf515bf188e7f7df",
   "app/fonts/noto-sans-kr-0-700-normal.woff2": "52429bef278a4cbf00ca7030b68c67afc41d3fc972d8509c8d45fee85afb2f30",
   "app/fonts/noto-sans-kr-1-400-normal.woff2": "296be7fca256a675d2cc868d8d7928ef2127f2860d41179e1c5741d6ea2f6ca4",
@@ -256,7 +256,7 @@
   "app/trio.ico": "e1a88c6a08d9fd2896e3cb85188bdc741672f82dba93ef5458cf3f9e70e0a284",
   "app/ui.html": "043253b8cbca90153e09b402a4c29cd0aa4f2303c23eef328224b7db1a21f644",
   "app/update.json": "845cf29138e6c568b17f960e99c0c1d2deab461a5c4906568d55c16abea4080f",
-  "app/version.txt": "2c1940937d13777dc0f2c5a890921ff13e98b91a9e9d443a42651d8d0d8b448d",
+  "app/version.txt": "18ba3cd396b304c3bf6ebd743e5adbd9b9b5b2a42f553e7f74e0bcfb5495a21f",
   "사용설명.txt": "301c0e686ac9d6c18ec9ea33a40dfe953b7822bdcb886683a7ef061614e0c9ea"
  },
  "delete": [
