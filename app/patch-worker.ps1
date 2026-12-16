@@ -160,27 +160,130 @@ function Rebuild-Clients {
     }
 }
 
+# ── 패치 파일 받기 ──
+#  큰 파일도 받을 수 있게: 전체 제한시간 없이 디스크(.part)에 바로 이어 쓰고,
+#  끊기면 받은 곳부터 이어받기(Range), 60초 동안 진행이 없을 때만 그 파일을 다시 시도
+$StallSec = 60
+function Start-Download($h, $item) {
+    $part = [string]$item.Path + '.part'
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($part))
+    $have = [long]0
+    if ([IO.File]::Exists($part)) { $have = (New-Object IO.FileInfo($part)).Length }
+    $req = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Get, [string]$item.Url)
+    if ($have -gt 0) { [void]$req.Headers.TryAddWithoutValidation('Range', "bytes=$have-") }
+    $cts = New-Object Threading.CancellationTokenSource
+    return @{
+        Item = $item; Part = $part; Have = $have; Expected = [long]-1
+        Cts = $cts; Req = $req; Resp = $null; Fs = $null; Copy = $null
+        Phase = 'send'; Ok = $false; Err = $null; LastPos = [long]-1; LastAt = [datetime]::Now
+        Send = $h.SendAsync($req, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token)
+    }
+}
+function Close-Download($j) {
+    if ($j.Fs) { try { $j.Fs.Dispose() } catch { }; $j.Fs = $null }
+    if ($j.Resp) { try { $j.Resp.Dispose() } catch { }; $j.Resp = $null }
+    try { $j.Req.Dispose() } catch { }
+    try { $j.Cts.Dispose() } catch { }
+    $j.Phase = 'done'
+}
+function Fail-Download($j, [string]$why) {
+    if (-not $j.Err) { $j.Err = $why }
+    try { $j.Cts.Cancel() } catch { }
+    Close-Download $j
+}
+function Step-Download($j) {
+    $now = [datetime]::Now
+    if ($j.Phase -eq 'send') {
+        if (-not $j.Send.IsCompleted) {
+            if (($now - $j.LastAt).TotalSeconds -gt $StallSec) { Fail-Download $j '서버 응답 없음' }
+            return
+        }
+        if ($j.Send.Status -ne 'RanToCompletion') {
+            $m = $(if ($j.Send.Exception) { $j.Send.Exception.GetBaseException().Message } else { '요청 취소' })
+            Fail-Download $j $m; return
+        }
+        $j.Resp = $j.Send.Result
+        $code = [int]$j.Resp.StatusCode
+        $len = $j.Resp.Content.Headers.ContentLength
+        if ($code -eq 206) {          # 이어받기
+            $j.Fs = New-Object IO.FileStream($j.Part, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::Read, 81920, $true)
+            if ($null -ne $len) { $j.Expected = $j.Have + [long]$len }
+        }
+        elseif ($code -eq 200) {      # 처음부터
+            $j.Have = 0
+            $j.Fs = New-Object IO.FileStream($j.Part, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read, 81920, $true)
+            if ($null -ne $len) { $j.Expected = [long]$len }
+        }
+        elseif ($code -eq 416) {      # 이어받을 위치가 맞지 않음 → 다음 시도에 처음부터
+            Close-Download $j
+            try { [IO.File]::Delete($j.Part) } catch { }
+            $j.Err = '이어받기 위치 오류 (처음부터 다시 받음)'; return
+        }
+        else { Fail-Download $j "HTTP $code"; return }
+        $src = $j.Resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+        $j.Copy = $src.CopyToAsync($j.Fs, 81920, $j.Cts.Token)
+        $j.Phase = 'copy'; $j.LastAt = $now; $j.LastPos = [long]-1
+        return
+    }
+    if ($j.Phase -eq 'copy') {
+        if (-not $j.Copy.IsCompleted) {
+            $pos = [long]-1; try { $pos = $j.Fs.Position } catch { }
+            if ($pos -ne $j.LastPos) { $j.LastPos = $pos; $j.LastAt = $now }
+            elseif (($now - $j.LastAt).TotalSeconds -gt $StallSec) { Fail-Download $j "${StallSec}초 동안 받지 못함" }
+            return
+        }
+        $okCopy = ($j.Copy.Status -eq 'RanToCompletion')
+        $m = $(if ($j.Copy.Exception) { $j.Copy.Exception.GetBaseException().Message } else { '받기 중단' })
+        Close-Download $j
+        if (-not $okCopy) { $j.Err = $m; return }
+        $size = (New-Object IO.FileInfo($j.Part)).Length
+        if ($j.Expected -ge 0 -and $size -ne $j.Expected) { $j.Err = "크기 불일치 ($size / $($j.Expected))"; return }
+        if ([IO.File]::Exists($j.Item.Path)) { [IO.File]::Delete($j.Item.Path) }
+        [IO.File]::Move($j.Part, $j.Item.Path)
+        $j.Ok = $true
+    }
+}
+function Format-MB([long]$b) { return ('{0:N1} MB' -f ($b / 1MB)) }
+
 function Download-All($list) {
     # $list : ArrayList of @{Url; Path}
-    $h = New-Http
+    $h = New-Object Net.Http.HttpClient
+    $h.Timeout = [Threading.Timeout]::InfiniteTimeSpan   # 전체 제한시간 없음 (멈춤은 60초 감시로 처리)
+    [void]$h.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', $UA)
     $pending = New-Object Collections.ArrayList
     foreach ($x in $list) { [void]$pending.Add($x) }
     $total = $pending.Count; $done = 0
     try {
         for ($round = 0; $round -lt 10 -and $pending.Count -gt 0; $round++) {
-            if ($round -gt 0) { Say -1 "실패한 $($pending.Count)개 파일 재시도 ($round)..." ; Start-Sleep -Seconds 2 }
+            if ($round -gt 0) { Say -1 "받지 못한 $($pending.Count)개 파일 이어받기 ($round)..."; Start-Sleep -Seconds 2 }
             $failed = New-Object Collections.ArrayList
             for ($i = 0; $i -lt $pending.Count; $i += 8) {
-                $batch = @($pending[$i..([Math]::Min($i + 7, $pending.Count - 1))])
-                $tasks = @(); foreach ($b in $batch) { $tasks += , $h.GetByteArrayAsync($b.Url) }
-                try { [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$tasks) } catch { }
-                for ($k = 0; $k -lt $batch.Count; $k++) {
-                    $t = $tasks[$k]
-                    if ($t.Status -eq 'RanToCompletion') {
-                        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($batch[$k].Path))
-                        [IO.File]::WriteAllBytes($batch[$k].Path, $t.Result)
-                        $done++
-                    } else { [void]$failed.Add($batch[$k]) }
+                $jobs = New-Object Collections.ArrayList
+                foreach ($b in @($pending[$i..([Math]::Min($i + 7, $pending.Count - 1))])) { [void]$jobs.Add((Start-Download $h $b)) }
+                while (@($jobs | Where-Object { $_.Phase -ne 'done' }).Count -gt 0) {
+                    Start-Sleep -Milliseconds 300
+                    foreach ($j in $jobs) {
+                        if ($j.Phase -eq 'done') { continue }
+                        try { Step-Download $j } catch { Fail-Download $j $_.Exception.Message }
+                    }
+                    # 진행 표시 : 받는 중인 파일의 크기까지 반영
+                    $frac = 0.0; $got = [long]0; $all = [long]0
+                    foreach ($j in $jobs) {
+                        if ($j.Phase -eq 'copy') {
+                            $p = [long]0; try { $p = $j.Fs.Position } catch { }   # 파일 안 위치 = 받은 크기 (이어받기는 끝에서부터 씀)
+                            if ($j.Fs -and $j.Item) { $got += $p; if ($j.Expected -gt 0) { $all += $j.Expected; $frac += [Math]::Min(1.0, $p / $j.Expected) } }
+                        }
+                    }
+                    $Status.Pct = 10 + [int](50 * ($done + $frac) / [Math]::Max(1, $total))
+                    $Status.Text = "다운로드 중... ($done / $total)" + $(if ($got -gt 0) { " · " + (Format-MB $got) + $(if ($all -gt 0) { " / " + (Format-MB $all) } else { '' }) } else { '' })
+                }
+                foreach ($j in $jobs) {
+                    if ($j.Ok) { $done++ }
+                    else {
+                        [void]$failed.Add($j.Item)
+                        $nm = [IO.Path]::GetFileName([string]$j.Item.Path)
+                        [void]$Status.Log.Add("받기 실패: $nm ($($j.Err)) - 받은 부분은 남겨 두고 이어받음")
+                    }
                 }
                 $Status.Pct = 10 + [int](50 * $done / [Math]::Max(1, $total))
                 $Status.Text = "다운로드 중... ($done / $total)"
@@ -188,7 +291,7 @@ function Download-All($list) {
             $pending = $failed
         }
     } finally { $h.Dispose() }
-    if ($pending.Count -gt 0) { throw "패치 파일 $($pending.Count)개를 받지 못했습니다. 인터넷 연결을 확인 후 다시 시도해주세요." }
+    if ($pending.Count -gt 0) { throw "패치 파일 $($pending.Count)개를 받지 못했습니다. 인터넷 연결을 확인 후 다시 시도해주세요. (다시 패치하면 받은 부분부터 이어받습니다)" }
 }
 
 function Run-Patch {
@@ -245,6 +348,7 @@ function Run-Patch {
 
     Say 62 '본클라에 패치 적용 중...'
     foreach ($file in [IO.Directory]::EnumerateFiles($fileDir, '*', [IO.SearchOption]::AllDirectories)) {
+        if ($file.EndsWith('.part', [StringComparison]::OrdinalIgnoreCase)) { continue }   # 덜 받은 파일은 건너뜀
         $rel = $file.Substring($fileDir.Length)
         $dest = Join-Path $main ([IO.Path]::GetDirectoryName($rel).TrimStart('\'))
         try { Expand-Gsz $file $dest } catch { [void]$Status.Log.Add("압축 해제 오류: $file  $($_.Exception.Message)") }
