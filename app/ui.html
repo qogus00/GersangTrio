@@ -203,6 +203,7 @@ html{touch-action:manipulation}
     <div class="spacer"></div>
     <div class="chip" id="verChip"><span class="dot"></span><span id="verText">버전 확인 중…</span></div>
     <button class="btn gold" id="btnPatch" style="display:none">패치</button>
+    <button class="btn gold" id="btnAppUpd" style="display:none" title="">업데이트</button>
     <button class="btn ghost icon" id="btnSettings" title="설정">⚙</button>
   </header>
 
@@ -345,6 +346,10 @@ function onMsg(m) {
       renderAll(); break;
     case 'log': addLog(m.text, m.level, m.time); break;
     case 'toast': toast(m.text, m.level); break;
+    case 'updateAvail': {   // 거상 트리오 새 버전 (실행 중 확인)
+      S.appUpd = { ver: m.ver, notes: m.notes || '' };
+      const b = $('#btnAppUpd'); b.style.display = ''; b.textContent = `v${m.ver} 업데이트`; b.title = S.appUpd.notes;
+      toast(`거상 트리오 새 버전 v${m.ver} - 위쪽 [업데이트] 를 누르세요`, 'ok'); break; }
     case 'slot': S.slotState[m.slot] = m.state; S.slotText[m.slot] = m.text; renderSlotStatus(m.slot); break;
     case 'verify': {
       S.verified[m.slot] = m.ok; paintOtp(m.slot);
@@ -630,6 +635,7 @@ $('#btnBrowser').onclick = () => send({ cmd: 'showBrowser' });
 $('#btnClearLog').onclick = e => { e.stopPropagation(); $('#log').innerHTML = ''; };
 $('#logHead').onclick = () => { const w = $('.logwrap'); w.classList.toggle('fold'); $('#logFold').textContent = w.classList.contains('fold') ? '▸' : '▾'; };
 $('#btnPatch').onclick = $('#btnPatch2').onclick = () => send({ cmd: 'patch' });
+$('#btnAppUpd').onclick = () => { const a = S.appUpd || {}; ask('거상 트리오 업데이트', `v${a.ver} 로 업데이트합니다.\n트리오가 잠시 꺼졌다가 다시 켜집니다. (실행 중인 게임은 그대로)` + (a.notes ? `\n\n[변경 내용]\n${a.notes}` : '')).then(y => y && send({ cmd: 'doUpdate' })); };
 $('#btnPatchForce').onclick = () => ask('다시 패치', '최신 버전이어도 마지막 패치 파일을 다시 받아 적용합니다. 진행할까요?').then(y => y && send({ cmd: 'patch', force: true }));
 $('#btnCheckVer').onclick = () => send({ cmd: 'checkVersion' });
 $('#btnRebuild').onclick = () => ask('다클라 재구성', `'${S.presets[editPre].name}' 프리셋의 2·3클라 폴더를 본클라 링크로 다시 만듭니다.\n(각 클라의 Assets\\Config 설정은 유지됩니다)\n진행할까요?`).then(y => y && send({ cmd: 'rebuild', preset: editPre }));

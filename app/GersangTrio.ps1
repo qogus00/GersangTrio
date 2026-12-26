@@ -104,6 +104,9 @@ function Invoke-SetupUpdate($rel, [string]$repo, [version]$remoteVer) {
     exit
 }
 function Invoke-UpdateCheck {
+    # 실행 중 [업데이트] 버튼으로 다시 켜진 경우 → 다시 묻지 않고 바로 패치
+    $auto = ($env:GERSANGTRIO_AUTOUPDATE -eq '1')
+    Remove-Item Env:GERSANGTRIO_AUTOUPDATE -ErrorAction SilentlyContinue
     $cfgFile = Join-Path $AppDir 'update.json'
     if (-not (Test-Path $cfgFile)) { return }
     $cfg = [IO.File]::ReadAllText($cfgFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -155,7 +158,7 @@ function Invoke-UpdateCheck {
         if ($names.Count -gt 10) { $msg += "`n  · 외 $($names.Count - 10)개" }
         $msg += "`n`n지금 패치할까요?`n(계정·비밀번호·설정은 그대로 유지됩니다)"
     }
-    $ans = Show-TopMessage $msg '거상 트리오 - 업데이트 알림' 'YesNo' 'Information'
+    $ans = $(if ($auto) { 'Yes' } else { Show-TopMessage $msg '거상 트리오 - 업데이트 알림' 'YesNo' 'Information' })
     if ($ans -ne 'Yes') { Write-Log "업데이트 보류 (사용자 선택): v$remoteVer"; return }
     if ($needSetup) { Invoke-SetupUpdate $rel $repo $remoteVer; return }
 
@@ -821,9 +824,16 @@ $script:PageDialogBusy = $false
 function Show-NextPageDialog {
     if ($script:PageDialogBusy -or $script:PageDialogs.Count -eq 0) { return }
     $d = $script:PageDialogs[0]; $script:PageDialogs.RemoveAt(0)
+    $f = $script:SessionForm
+    $front = ($f.Visible -and $f.WindowState -ne 'Minimized' -and [object]::ReferenceEquals([Windows.Forms.Form]::ActiveForm, $f))
+    if (-not $front) {
+        # 게임 등 다른 창을 쓰는 중 → 메시지 상자를 띄우지 않음 (키보드 포커스를 빼앗지 않게). 확인창은 '취소'로 처리
+        if ($d.Confirm) { Log ("[{0}클라] 홈페이지 창을 보고 있지 않아 확인창을 취소했습니다: {1}" -f ($d.Slot.Index + 1), $d.Message) 'warn' }
+        try { $d.Deferral.Complete() } catch { }
+        return
+    }
     $script:PageDialogBusy = $true
     try {
-        $f = $script:SessionForm
         $at = $null
         if ($f.Visible -and $f.WindowState -ne 'Minimized') { $at = New-Object Drawing.Point(($f.Left + [int]($f.Width / 2)), ($f.Top + [int]($f.Height / 3))) }
         $title = "거상 홈페이지 - $($d.Slot.Index + 1)클라"
@@ -1044,6 +1054,71 @@ function Tick-Slots {
     }
 }
 
+# ── 실행 중 업데이트 확인 : 켜진 뒤 3분, 이후 30분마다 깃허브 최신 릴리스 확인
+#    새 버전이면 트리오 창 위쪽 [업데이트] 버튼 + 알림 영역 풍선으로 알림 (게임 포커스는 건드리지 않음)
+#    [업데이트] → 트리오만 다시 켜서 바뀐 파일 패치 (실행 중인 게임은 그대로)
+$script:UpdCheckAt = [datetime]::Now.AddMinutes(3)
+$script:UpdTask = $null; $script:UpdWc = $null; $script:UpdStarted = [datetime]::MinValue
+$script:UpdAvail = $null
+$script:RestartForUpdate = $false
+function Get-UpdateRepo {
+    try { return [string](([IO.File]::ReadAllText((Join-Path $AppDir 'update.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json).repo) } catch { return '' }
+}
+function Send-UpdateAvail {
+    if ($script:UpdAvail) { Send-UI @{ type = 'updateAvail'; ver = "$($script:UpdAvail.Ver)"; notes = $script:UpdAvail.Notes } }
+}
+function Tick-UpdateCheck {
+    $now = [datetime]::Now
+    if ($script:UpdTask) {
+        if (-not $script:UpdTask.IsCompleted) {
+            if (($now - $script:UpdStarted).TotalSeconds -gt 30) { try { $script:UpdWc.CancelAsync() } catch { } }
+            return
+        }
+        $t = $script:UpdTask; $script:UpdTask = $null
+        try { $script:UpdWc.Dispose() } catch { }
+        if ($t.Status -ne 'RanToCompletion') { Write-Log "업데이트 확인 실패: $(if ($t.Exception) { $t.Exception.GetBaseException().Message })"; return }
+        try {
+            $rel = $t.Result | ConvertFrom-Json
+            $tag = ([string]$rel.tag_name).Trim()
+            if ($rel.draft -or $rel.prerelease -or $tag -notmatch '(\d+\.\d+(\.\d+)?)') { return }
+            $ver = [version]$Matches[1]
+            if ($ver -le (Get-LocalAppVersion)) { return }
+            if ($script:UpdAvail -and $script:UpdAvail.Ver -eq $ver) { return }   # 이미 알림
+            $notes = ''
+            if ($rel.body) {
+                $lines = @(([string]$rel.body) -split "`r?`n" | ForEach-Object { ($_ -replace '^\s*#+\s*', '' -replace '\*\*', '' -replace '^\s*[-*]\s+', '· ').TrimEnd() } | Where-Object { $_ -ne '' })
+                $notes = (($lines | Select-Object -First 12) -join "`n").Trim()
+            }
+            $script:UpdAvail = @{ Ver = $ver; Notes = $notes }
+            Log "거상 트리오 새 버전 v$ver 이 있습니다. 위쪽 [업데이트] 를 누르면 패치합니다. (실행 중인 게임은 그대로)" 'ok'
+            Send-UpdateAvail
+            try { $script:Tray.ShowBalloonTip(6000, '거상 트리오 - 새 버전', "v$ver 업데이트가 있습니다. 트리오 창 위쪽 [업데이트] 를 눌러주세요.", 'Info') } catch { }
+        } catch { Write-Log "업데이트 확인 오류: $($_.Exception.Message)" }
+        return
+    }
+    if ($now -lt $script:UpdCheckAt) { return }
+    $script:UpdCheckAt = $now.AddMinutes(30)
+    $repo = Get-UpdateRepo
+    if (-not $repo) { return }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object Net.WebClient
+        $wc.Encoding = [Text.Encoding]::UTF8
+        $wc.Headers.Add('User-Agent', 'GersangTrio'); $wc.Headers.Add('Accept', 'application/vnd.github+json')
+        $script:UpdWc = $wc; $script:UpdStarted = $now
+        $script:UpdTask = $wc.DownloadStringTaskAsync("https://api.github.com/repos/$repo/releases/latest?t=$($now.Ticks)")
+    } catch { Write-Log "업데이트 확인 시작 실패: $($_.Exception.Message)"; $script:UpdTask = $null }
+}
+function Start-AppUpdate {
+    if (-not $script:UpdAvail) { Toast '새 버전 정보가 없습니다.' 'warn'; return }
+    if ($script:Run -and $script:Run.Phase -ne 'done') { Toast '접속이 진행 중입니다. 끝난 뒤 다시 눌러주세요.' 'warn'; return }
+    if ($script:Job) { Toast '게임 패치가 진행 중입니다. 끝난 뒤 다시 눌러주세요.' 'warn'; return }
+    Log "v$($script:UpdAvail.Ver) 업데이트를 위해 거상 트리오를 다시 시작합니다. (실행 중인 게임은 그대로 유지)" 'info'
+    $script:RestartForUpdate = $true
+    $script:Exiting = $true
+    $script:Form.Close()
+}
+
 function Tick-KeepAlive {
     $now = [datetime]::Now
     $cur = $(if ($script:Run -and $script:Run.Current) { $script:Run.Current.Slot } else { $null })
@@ -1051,6 +1126,7 @@ function Tick-KeepAlive {
         if ($now -lt $sl.KeepAt) { continue }
         $sl.KeepAt = $now.AddMinutes(4)
         if (-not ($sl.Ready -and $sl.LoggedIn -and $sl.LoggedAs)) { continue }
+        if ($script:SessionForm.Visible -and ($script:SessionShown -lt 0 -or $script:SessionShown -eq $sl.Index)) { continue }   # 홈페이지 창으로 보고 있는 중 → 페이지를 바꾸지 않음
         if ($BusyStates -contains $sl.State -or $sl.State -eq 'launching' -or [object]::ReferenceEquals($sl, $cur)) { continue }
         try { $sl.Wv.CoreWebView2.Navigate($UrlMain) } catch { }
     }
@@ -1124,8 +1200,10 @@ function Apply-Scale([double]$sc) {
     if ($script:Form.Bottom -gt $wa.Bottom) { $script:Form.Top = [Math]::Max($wa.Top, $wa.Bottom - $script:Form.Height) }
 }
 
+$script:SessionShown = -1
 function Show-SessionWindow([int]$only = -1) {
     $f = $script:SessionForm; $t = $script:SessionTable
+    $script:SessionShown = $only
     for ($i = 0; $i -lt 3; $i++) {
         $t.ColumnStyles[$i].Width = $(if ($only -lt 0) { 33.33 } elseif ($i -eq $only) { 100 } else { 0 })
     }
@@ -1210,7 +1288,7 @@ function Tick-Job {
 # ─────────────────────────────────────────────────────────────
 function On-UiMessage($m) {
     switch ([string]$m.cmd) {
-        'init' { $script:UiReady = $true; Apply-Scale $script:Settings.uiScale; Send-State; Send-SessionState
+        'init' { $script:UiReady = $true; Apply-Scale $script:Settings.uiScale; Send-State; Send-SessionState; Send-UpdateAvail
             # 설치 프로그램이 남긴 '기존 설정 불러오기' 요청 처리
             $fs = Join-Path $DataDir 'import_station.txt'
             if (Test-Path $fs) {
@@ -1347,6 +1425,7 @@ function On-UiMessage($m) {
         'setScale' { $script:Settings.uiScale = [double]$m.scale; Apply-Scale $script:Settings.uiScale; Save-Settings }
         'checkVersion' { Start-Worker 'version' }
         'patch' { Start-Worker 'patch' ([bool]$m.force) }
+        'doUpdate' { Start-AppUpdate }
         'rebuild' {
             $pr = $(if ($null -ne $m.preset) { $script:Settings.presets[[int]$m.preset] } else { $script:Settings.presets[$script:Settings.currentPreset] })
             Start-Worker 'rebuild' $false $pr.clientPaths $pr.server
@@ -1458,6 +1537,7 @@ $Timer.add_Tick({
         if ($script:ShowEvt.WaitOne(0)) { Show-Main }   # 실행 파일을 또 눌렀을 때 창 보이기
         Tick-Slots
         if ($script:TickCount % 25 -eq 0) { Tick-KeepAlive }
+        if ($script:TickCount % 5 -eq 0) { Tick-UpdateCheck }
         if ($script:Run -and $script:Run.Phase -ne 'done') { Tick-Run }
         if ($script:Job) { Tick-Job }
         $script:TickCount++
@@ -1489,6 +1569,7 @@ function Show-Main {
 $miOpen.add_Click({ Show-Main })
 $Tray.add_MouseDoubleClick({ param($s, $e) if ($e.Button -eq 'Left') { Show-Main } })
 $Tray.add_MouseClick({ param($s, $e) if ($e.Button -eq 'Left') { Show-Main } })
+$Tray.add_BalloonTipClicked({ Show-Main })
 $miExit.add_Click({ $script:Exiting = $true; $script:Form.Close() })
 $Tray.Visible = $true
 $script:TrayTipShown = $false
@@ -1518,3 +1599,8 @@ $Form.add_FormClosing({ param($s, $e)
 [Windows.Forms.Application]::Run($Form)
 foreach ($sl in $script:Slots) { try { $sl.Wv.Dispose() } catch { } }
 try { $UiWv.Dispose() } catch { }
+if ($script:RestartForUpdate) {   # 실행 중 [업데이트] → 다시 켜면서 바로 패치 (시작 시 업데이트 확인에서 묻지 않음)
+    [Environment]::SetEnvironmentVariable('GERSANGTRIO_AUTOUPDATE', '1', 'Process')
+    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$PSCommandPath`""
+    try { $script:Mutex.ReleaseMutex() } catch { }
+}
