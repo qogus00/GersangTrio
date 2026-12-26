@@ -439,7 +439,7 @@ function renderSlots() {
                        : `<div class="nootp">OTP 없음</div>`)
             : `<div class="nootp">접속 안 함</div>`}
       <div class="status"><span class="dot"></span><span class="txt"></span><span class="badge">실행 중</span>
-        <button class="btn" data-home="${i}" ${acc ? '' : 'disabled'} title="이 계정으로 거상 홈페이지 열기 (로그인 상태)"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg></button><button class="btn" data-one="${i}" ${acc ? '' : 'disabled'} title="이 계정만 게임 접속">▶</button><button class="btn" data-skip="${i}" title="건너뛰기">⏭</button></div>`;
+        <button class="btn" data-home="${i}" ${acc ? '' : 'disabled'} title="이 계정으로 거상 홈페이지 열기 (로그인 상태)"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg></button><button class="btn" data-one="${i}" ${acc ? '' : 'disabled'} title="이 계정만 게임 접속">▶</button></div>`;
     el.appendChild(card);
     const o = card.querySelector('.otp'); if (o && keep[i]) { o.value = keep[i]; }
     paintOtp(i);
@@ -466,7 +466,6 @@ function renderSlots() {
   $$('[data-one]').forEach(b => b.onclick = () => go([+b.dataset.one]));
   $$('[data-home]').forEach(b => b.onclick = () => { const i = +b.dataset.home, o = $(`#otp${i}`);
     send({ cmd: 'homepage', slot: i, otp: o ? o.value : '' }); });
-  $$('[data-skip]').forEach(b => b.onclick = () => send({ cmd: 'skip', slot: +b.dataset.skip }));
 }
 
 function paintOtp(i) {

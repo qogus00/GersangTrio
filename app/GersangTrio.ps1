@@ -60,6 +60,20 @@ function Get-WebText([string]$url, [int]$timeoutMs = 6000) {
     $res = $req.GetResponse()
     try { return (New-Object IO.StreamReader($res.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() } finally { $res.Close() }
 }
+# 릴리스 설명에서 '… 변경 내용' 아래 목록(- 항목)만 뽑음 (없으면 설명 안의 - 항목 전체)
+function Get-ReleaseHighlights([string]$body, [int]$max = 8) {
+    $out = New-Object Collections.ArrayList
+    if (-not $body) { return @() }
+    $lines = @($body -split "`r?`n")
+    $in = $false
+    foreach ($l in $lines) {
+        $t = $l.Trim()
+        if ($t -match '^#+\s*' -or $t -match '변경\s*내용') { $in = ($t -match '변경\s*내용'); continue }
+        if ($in -and $t -match '^[-*]\s+(.+)$') { [void]$out.Add(($Matches[1] -replace '\*\*', '').Trim()) }
+    }
+    if ($out.Count -eq 0) { foreach ($l in $lines) { if ($l.Trim() -match '^[-*]\s+(.+)$') { [void]$out.Add(($Matches[1] -replace '\*\*', '').Trim()) } } }
+    return @($out | Select-Object -First $max)
+}
 function Get-LocalAppVersion {
     try { return [version]([IO.File]::ReadAllText((Join-Path $AppDir 'version.txt')).Trim()) } catch { return [version]'0.0.0' }
 }
@@ -144,11 +158,7 @@ function Invoke-UpdateCheck {
     } else { $needSetup = $true }
 
     # 3) 알림
-    $notes = ''
-    if ($rel.body) {
-        $lines = @(([string]$rel.body) -split "`r?`n" | ForEach-Object { ($_ -replace '^\s*#+\s*', '' -replace '\*\*', '' -replace '^\s*[-*]\s+', '· ').TrimEnd() } | Where-Object { $_ -ne '' })
-        $notes = (($lines | Select-Object -First 20) -join "`n").Trim()
-    }
+    $notes = ((Get-ReleaseHighlights ([string]$rel.body) 10) | ForEach-Object { '· ' + $_ }) -join "`n"
     $msg = "거상 트리오 새 버전이 나왔습니다.`n`n  현재 버전 : v$localVer`n  새 버전   : v$remoteVer"
     if ($notes) { $msg += "`n`n[변경 내용]`n$notes" }
     if ($needSetup) { $msg += "`n`n이번 버전은 새 설치 파일로 업데이트해야 합니다.`n지금 설치 파일을 받아 실행할까요?" }
@@ -296,6 +306,7 @@ function New-DefaultSettings {
         deleteAfter   = $true
         autoLaunch    = $true
         uiScale       = 1.0
+        winBounds     = ''              # 트리오 창 위치·크기 "x,y,너비,높이" (옮기거나 크기를 바꾸면 자동 저장)
         followDisplay = $true
         lastAccounts  = @('', '', '')
         lastByPath    = @{}
@@ -350,6 +361,7 @@ function Load-Settings {
         if ($null -ne $j.deleteAfter) { $s.deleteAfter = [bool]$j.deleteAfter }
         if ($null -ne $j.autoLaunch) { $s.autoLaunch = [bool]$j.autoLaunch }
         if ($null -ne $j.uiScale) { $s.uiScale = [double]$j.uiScale }
+        if ($j.winBounds) { $s.winBounds = [string]$j.winBounds }
         if ($null -ne $j.followDisplay) { $s.followDisplay = [bool]$j.followDisplay }
         if ($j.sessionsAt) { $sa = @($j.sessionsAt); $s.sessionsAt = @(0..2 | ForEach-Object { if ($_ -lt $sa.Count -and $sa[$_]) { [string]$sa[$_] } else { '' } }) }
         if ($null -ne $j.reloginHours -and [double]$j.reloginHours -gt 0) { $s.reloginHours = [double]$j.reloginHours }
@@ -1084,11 +1096,7 @@ function Tick-UpdateCheck {
             $ver = [version]$Matches[1]
             if ($ver -le (Get-LocalAppVersion)) { return }
             if ($script:UpdAvail -and $script:UpdAvail.Ver -eq $ver) { return }   # 이미 알림
-            $notes = ''
-            if ($rel.body) {
-                $lines = @(([string]$rel.body) -split "`r?`n" | ForEach-Object { ($_ -replace '^\s*#+\s*', '' -replace '\*\*', '' -replace '^\s*[-*]\s+', '· ').TrimEnd() } | Where-Object { $_ -ne '' })
-                $notes = (($lines | Select-Object -First 12) -join "`n").Trim()
-            }
+            $notes = ((Get-ReleaseHighlights ([string]$rel.body) 10) | ForEach-Object { '· ' + $_ }) -join "`n"
             $script:UpdAvail = @{ Ver = $ver; Notes = $notes }
             Log "거상 트리오 새 버전 v$ver 이 있습니다. 위쪽 [업데이트] 를 누르면 패치합니다. (실행 중인 게임은 그대로)" 'ok'
             Send-UpdateAvail
@@ -1108,6 +1116,38 @@ function Tick-UpdateCheck {
         $script:UpdWc = $wc; $script:UpdStarted = $now
         $script:UpdTask = $wc.DownloadStringTaskAsync("https://api.github.com/repos/$repo/releases/latest?t=$($now.Ticks)")
     } catch { Write-Log "업데이트 확인 시작 실패: $($_.Exception.Message)"; $script:UpdTask = $null }
+}
+# 업데이트 직후 : 그 버전의 주요 변경 내용을 깃허브에서 받아 진행 기록에 표시
+$script:NotesTask = $null; $script:NotesWc = $null; $script:NotesStarted = [datetime]::MinValue
+function Start-NotesFetch([string]$tag) {
+    $repo = Get-UpdateRepo
+    if (-not $repo -or $script:NotesTask) { return }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object Net.WebClient
+        $wc.Encoding = [Text.Encoding]::UTF8
+        $wc.Headers.Add('User-Agent', 'GersangTrio'); $wc.Headers.Add('Accept', 'application/vnd.github+json')
+        $script:NotesWc = $wc; $script:NotesStarted = [datetime]::Now
+        $script:NotesTask = $wc.DownloadStringTaskAsync("https://api.github.com/repos/$repo/releases/tags/$tag")
+    } catch { $script:NotesTask = $null }
+}
+function Tick-NotesFetch {
+    if (-not $script:NotesTask) { return }
+    if (-not $script:NotesTask.IsCompleted) {
+        if (([datetime]::Now - $script:NotesStarted).TotalSeconds -gt 20) { try { $script:NotesWc.CancelAsync() } catch { } }
+        return
+    }
+    $t = $script:NotesTask; $script:NotesTask = $null
+    try { $script:NotesWc.Dispose() } catch { }
+    if ($t.Status -ne 'RanToCompletion') { return }
+    try {
+        $rel = $t.Result | ConvertFrom-Json
+        $hl = @(Get-ReleaseHighlights ([string]$rel.body) 8)
+        if ($hl.Count -gt 0) {
+            Log "[주요 변경 내용 - $([string]$rel.tag_name)]" 'info'
+            foreach ($h in $hl) { Log "  · $h" 'info' }
+        }
+    } catch { Write-Log "변경 내용 읽기 실패: $($_.Exception.Message)" }
 }
 function Start-AppUpdate {
     if (-not $script:UpdAvail) { Toast '새 버전 정보가 없습니다.' 'warn'; return }
@@ -1188,9 +1228,10 @@ function Tick-Run {
     }
 }
 
-function Apply-Scale([double]$sc) {
+function Apply-Scale([double]$sc, [bool]$resize = $true) {
     if ($sc -lt 0.8 -or $sc -gt 2.0) { $sc = 1.0 }
     try { $script:UiWv.ZoomFactor = $sc } catch { }
+    if (-not $resize) { return }   # 저장된 창 크기가 있으면 크기는 그대로 둠
     $wa = [Windows.Forms.Screen]::FromControl($script:Form).WorkingArea
     $w = [Math]::Min([int](510 * $script:Dpi * $sc), $wa.Width - 20)
     $h = [Math]::Min([int](290 * $script:Dpi * $sc), $wa.Height - 40)
@@ -1288,7 +1329,7 @@ function Tick-Job {
 # ─────────────────────────────────────────────────────────────
 function On-UiMessage($m) {
     switch ([string]$m.cmd) {
-        'init' { $script:UiReady = $true; Apply-Scale $script:Settings.uiScale; Send-State; Send-SessionState; Send-UpdateAvail
+        'init' { $script:UiReady = $true; Apply-Scale $script:Settings.uiScale (-not $script:Settings.winBounds); Send-State; Send-SessionState; Send-UpdateAvail
             # 설치 프로그램이 남긴 '기존 설정 불러오기' 요청 처리
             $fs = Join-Path $DataDir 'import_station.txt'
             if (Test-Path $fs) {
@@ -1304,7 +1345,7 @@ function On-UiMessage($m) {
             if (Test-Path $uf) {
                 $pv = ([IO.File]::ReadAllText($uf)).Trim(); Remove-Item $uf -Force -ErrorAction SilentlyContinue
                 $want = $null; if ($pv -match '(\d+\.\d+(\.\d+)?)$') { $want = [version]$Matches[1] }
-                if ($want -and (Get-LocalAppVersion) -ge $want) { Log "새 버전으로 업데이트되었습니다 (v$($pv -replace '→', ' → v'))" 'ok' }
+                if ($want -and (Get-LocalAppVersion) -ge $want) { Log "새 버전으로 업데이트되었습니다 (v$($pv -replace '→', ' → v'))" 'ok'; Start-NotesFetch "v$want" }
             }
             $script:RunningPrev = ''; if ($script:Settings.clientPaths[0]) { Start-Worker 'version' } }
         'savePresets' {
@@ -1422,7 +1463,7 @@ function On-UiMessage($m) {
             if ($cur -and (Test-Path $cur)) { $dlg.SelectedPath = $cur }
             if ($dlg.ShowDialog($script:Form) -eq 'OK') { Send-UI @{ type = 'folder'; slot = [int]$m.slot; path = $dlg.SelectedPath } }
         }
-        'setScale' { $script:Settings.uiScale = [double]$m.scale; Apply-Scale $script:Settings.uiScale; Save-Settings }
+        'setScale' { $script:Settings.uiScale = [double]$m.scale; Apply-Scale $script:Settings.uiScale; Save-WinBounds; Save-Settings }
         'checkVersion' { Start-Worker 'version' }
         'patch' { Start-Worker 'patch' ([bool]$m.force) }
         'doUpdate' { Start-AppUpdate }
@@ -1465,6 +1506,28 @@ $Form.MinimumSize = New-Object Drawing.Size([int](460 * $script:Dpi), [int](260 
 $Form.BackColor = [Drawing.Color]::FromArgb(20, 22, 28)
 try { $ico = Join-Path $AppDir 'trio.ico'; if (Test-Path $ico) { $Form.Icon = New-Object Drawing.Icon($ico) } } catch { }
 $script:Form = $Form
+
+# 창 위치·크기 기억 : 옮기거나 크기를 바꾸면 저장, 다음 실행 때 그 자리에 표시 (화면 밖이면 가운데)
+function Save-WinBounds {
+    $f = $script:Form
+    if (-not $f -or $f.WindowState -ne 'Normal' -or -not $f.Visible) { return }
+    $b = '{0},{1},{2},{3}' -f $f.Left, $f.Top, $f.Width, $f.Height
+    if ($b -ne $script:Settings.winBounds) { $script:Settings.winBounds = $b; Save-Settings }
+}
+try {
+    $wb = @(([string]$script:Settings.winBounds) -split ',' | ForEach-Object { [int]$_ })
+    if ($wb.Count -eq 4 -and $wb[2] -ge 200 -and $wb[3] -ge 150) {
+        $rect = New-Object Drawing.Rectangle($wb[0], $wb[1], $wb[2], $wb[3])
+        $onScreen = $false
+        foreach ($scr in [Windows.Forms.Screen]::AllScreens) {
+            $x = [Drawing.Rectangle]::Intersect($scr.WorkingArea, $rect)
+            if ($x.Width -ge 120 -and $x.Height -ge 80) { $onScreen = $true; break }   # 제목 표시줄을 잡을 수 있을 만큼 보이면
+        }
+        if ($onScreen) { $Form.StartPosition = 'Manual'; $Form.Location = $rect.Location; $Form.Size = $rect.Size }
+        else { $script:Settings.winBounds = '' }   # 모니터 구성이 바뀌어 화면 밖이면 기본 위치·크기
+    }
+} catch { $script:Settings.winBounds = '' }
+$Form.add_ResizeEnd({ try { Save-WinBounds } catch { } })
 
 $UiWv = New-Object Microsoft.Web.WebView2.WinForms.WebView2
 $cp0 = New-Object Microsoft.Web.WebView2.WinForms.CoreWebView2CreationProperties
@@ -1537,7 +1600,7 @@ $Timer.add_Tick({
         if ($script:ShowEvt.WaitOne(0)) { Show-Main }   # 실행 파일을 또 눌렀을 때 창 보이기
         Tick-Slots
         if ($script:TickCount % 25 -eq 0) { Tick-KeepAlive }
-        if ($script:TickCount % 5 -eq 0) { Tick-UpdateCheck }
+        if ($script:TickCount % 5 -eq 0) { Tick-UpdateCheck; Tick-NotesFetch }
         if ($script:Run -and $script:Run.Phase -ne 'done') { Tick-Run }
         if ($script:Job) { Tick-Job }
         $script:TickCount++
@@ -1581,6 +1644,7 @@ $Form.add_Shown({
     $Timer.Start()
 })
 $Form.add_FormClosing({ param($s, $e)
+    try { Save-WinBounds } catch { }
     if (-not $script:Exiting -and $e.CloseReason -eq 'UserClosing') {   # 닫기(X) → 알림 영역으로
         $e.Cancel = $true
         $s.Hide()
