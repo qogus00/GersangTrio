@@ -1,0 +1,50 @@
+# 거상 트리오 - 설치 파일(GersangTrio_Setup.exe) 자동 빌드·첨부
+#  · 릴리스를 Publish 하면 그 태그의 소스로 설치 파일을 만들어 릴리스에 첨부
+#  · Actions 탭에서 직접 실행하면 지정한 태그(비우면 최신 릴리스)에 첨부 (같은 이름이 있으면 교체)
+name: 설치 파일 빌드
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '첨부할 릴리스 태그 (비우면 최신 릴리스)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: 대상 태그 정하기
+        id: tag
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName); fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "대상 태그: $TAG"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+
+      - name: NSIS 설치
+        run: sudo apt-get update -q && sudo apt-get install -y -q nsis
+
+      - name: 설치 파일 빌드
+        run: |
+          VER=$(tr -d ' \r\n' < app/version.txt)
+          echo "버전: $VER"
+          cd build
+          LANG=C.UTF-8 LC_ALL=C.UTF-8 makensis -V2 -DVERSION="$VER" GersangTrio.nsi
+          ls -la GersangTrio_Setup.exe
+          sha256sum GersangTrio_Setup.exe
+
+      - name: 릴리스에 첨부
+        run: gh release upload "${{ steps.tag.outputs.tag }}" build/GersangTrio_Setup.exe --clobber -R "$GITHUB_REPOSITORY"
