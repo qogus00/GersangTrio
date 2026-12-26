@@ -297,6 +297,8 @@ function New-DefaultSettings {
         lastAccounts  = @('', '', '')
         lastByPath    = @{}
         sessions      = @('', '', '')
+        sessionsAt    = @('', '', '')   # 클라별 '실제로 로그인한 시각' (게임 실행 인증 만료 판단용)
+        reloginHours  = 2.0             # 로그인한 지 이 시간이 지나면 게임 실행 전에 다시 로그인 (FA055 방지)
     }
 }
 
@@ -346,6 +348,8 @@ function Load-Settings {
         if ($null -ne $j.autoLaunch) { $s.autoLaunch = [bool]$j.autoLaunch }
         if ($null -ne $j.uiScale) { $s.uiScale = [double]$j.uiScale }
         if ($null -ne $j.followDisplay) { $s.followDisplay = [bool]$j.followDisplay }
+        if ($j.sessionsAt) { $sa = @($j.sessionsAt); $s.sessionsAt = @(0..2 | ForEach-Object { if ($_ -lt $sa.Count -and $sa[$_]) { [string]$sa[$_] } else { '' } }) }
+        if ($null -ne $j.reloginHours -and [double]$j.reloginHours -gt 0) { $s.reloginHours = [double]$j.reloginHours }
         if ($j.sessions) { $se = @($j.sessions); $s.sessions = @(0..2 | ForEach-Object { if ($_ -lt $se.Count -and $se[$_]) { [string]$se[$_] } else { '' } }) }
         if ($j.lastByPath) { foreach ($pp in $j.lastByPath.PSObject.Properties) { $s.lastByPath[$pp.Name] = [string]$pp.Value } }
         if ($j.lastAccounts) { $la = @($j.lastAccounts); $s.lastAccounts = @(0..2 | ForEach-Object { if ($_ -lt $la.Count -and $la[$_]) { [string]$la[$_] } else { '' } }) }
@@ -601,16 +605,33 @@ $script:Slots = @(0, 1, 2 | ForEach-Object {
     [pscustomobject]@{
         Index = $_; Wv = $null; Ready = $false
         State = 'idle'; Since = [datetime]::Now; StartAt = [datetime]::MaxValue; RetryAt = [datetime]::MaxValue
-        Account = $null; Otp = ''; Tries = 0; LoggedIn = $false; LoggedAs = ''; ReadyAt = [datetime]::MinValue; Pre = $false; KeepAt = [datetime]::Now.AddMinutes(4)
+        Account = $null; Otp = ''; Tries = 0; LoggedIn = $false; LoggedAs = ''; ReadyAt = [datetime]::MinValue; Pre = $false; KeepAt = [datetime]::Now.AddMinutes(4); LoginAt = [datetime]::MinValue
         DialogArgs = $null; Deferral = $null
     }
 })
 $script:Run = $null
-foreach ($sl in $script:Slots) { $sl.LoggedAs = [string]$script:Settings.sessions[$sl.Index] }   # 지난번 로그인 계정 복원(쿠키 유지)
+foreach ($sl in $script:Slots) {
+    $sl.LoggedAs = [string]$script:Settings.sessions[$sl.Index]   # 지난번 로그인 계정 복원(쿠키 유지)
+    $t = [datetime]::MinValue
+    if ($sl.LoggedAs -and [datetime]::TryParse([string]$script:Settings.sessionsAt[$sl.Index], [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$t)) { $sl.LoginAt = $t }
+}
 
 function Set-Session($slot, [string]$id) {
     $slot.LoggedAs = $id
+    if (-not $id) { $slot.LoginAt = [datetime]::MinValue; $script:Settings.sessionsAt[$slot.Index] = '' }
     if ($script:Settings.sessions[$slot.Index] -ne $id) { $script:Settings.sessions[$slot.Index] = $id; Save-Settings }
+}
+# 아이디·비밀번호(·OTP)로 실제 로그인에 성공한 시각 기록
+function Mark-Login($slot) {
+    $slot.LoginAt = [datetime]::Now
+    $script:Settings.sessionsAt[$slot.Index] = $slot.LoginAt.ToString('o')
+    Save-Settings
+}
+# 홈페이지 로그인은 새로고침으로 유지되지만, 게임 실행 인증은 실제 로그인 시각 기준으로 만료됨 (FA055 '홈페이지에서 재로그인 후 게임을 실행')
+# → 로그인한 지 reloginHours 가 지났으면 게임 실행 전에 다시 로그인
+function Test-LoginFresh($slot) {
+    if ($slot.LoginAt -eq [datetime]::MinValue) { return $false }
+    return (([datetime]::Now - $slot.LoginAt).TotalHours -lt [double]$script:Settings.reloginHours)
 }
 # 현재 선택된 계정이 그 클라 창에 로그인돼 있는지 화면에 알림
 function Send-SessionState {
@@ -619,6 +640,11 @@ function Send-SessionState {
         if ($BusyStates -contains $sl.State -or $sl.State -eq 'launching') { continue }
         $id = [string]$preset.slots[$sl.Index]
         $ok = [bool]($id -and $sl.LoggedIn -and ($sl.LoggedAs -ieq $id))
+        if ($ok -and -not (Test-LoginFresh $sl) -and $sl.State -ne 'launched') {   # 로그인은 유지 중이지만 게임 실행에는 재로그인 필요
+            Send-UI @{ type = 'verify'; slot = $sl.Index; ok = $null }
+            if (@('idle', 'ready', 'home', 'skipped', 'failed') -contains $sl.State) { $sl.State = 'idle'; Send-UI @{ type = 'slot'; slot = $sl.Index; state = 'idle'; text = '로그인 오래됨 · 접속 시 다시 로그인 (OTP 입력)' } }
+            continue
+        }
         Send-UI @{ type = 'verify'; slot = $sl.Index; ok = $(if ($ok) { $true } else { $null }) }
         if ($ok -and @('idle', 'ready', 'home', 'launched', 'skipped', 'failed') -contains $sl.State) {
             if ($sl.State -ne 'launched') { $sl.State = 'ready' }
@@ -745,6 +771,7 @@ function On-Page($slot, $pg) {
         { $_ -eq 'submitted' -or $_ -eq 'otpSent' } {
             if ($pg.loggedIn) {
                 Set-Session $slot $slot.Account.id
+                Mark-Login $slot
                 $slot.ReadyAt = [datetime]::Now
                 Set-SlotState $slot 'ready'
                 if ($slot.Pre) { Send-UI @{ type = 'slot'; slot = $slot.Index; state = 'ready'; text = 'OTP 확인 ✓' } }
@@ -868,7 +895,7 @@ function Start-PreLogin([int]$i, [string]$otp) {
         if ($sl.State -eq 'needOtp' -and $otp.Length -eq 8) { Submit-Otp $sl }
         return
     }
-    if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State) { Send-UI @{ type = 'verify'; slot = $i; ok = $true }; return }   # 이미 확인됨
+    if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State -and (Test-LoginFresh $sl)) { Send-UI @{ type = 'verify'; slot = $i; ok = $true }; return }   # 이미 확인됨
     if ($script:Run -and $script:Run.Phase -ne 'done') { return }
     $acc = Prepare-Slot $i $id
     if (-not $acc) { Send-UI @{ type = 'verify'; slot = $i; ok = $false }; return }
@@ -896,7 +923,12 @@ function Start-Run($slotIdx, $otps, [bool]$loginOnly = $false) {
         if ($running[$i] -and -not $loginOnly) { Log ("[{0}클라] 이미 게임이 실행 중이라 건너뜁니다." -f ($i + 1)) 'warn'; continue }
         $otp = if ($otps -and $i -lt @($otps).Count) { ([string]@($otps)[$i]) -replace '\D', '' } else { '' }
         # ① 이미 그 계정으로 로그인된 창 → 로그인 유지 확인만 (OTP 다시 묻지 않음)
-        if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State) {
+        $fresh = $loginOnly -or (Test-LoginFresh $sl)   # 홈페이지 열기는 유지된 로그인 그대로 사용
+        if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State -and -not $fresh) {
+            $h = $(if ($sl.LoginAt -ne [datetime]::MinValue) { '{0:N1}시간 전' -f ([datetime]::Now - $sl.LoginAt).TotalHours } else { '시각 모름' })
+            Log ("[{0}클라] 로그인한 지 오래되어({1}) 게임 실행 전에 다시 로그인합니다. (OTP 필요)" -f ($i + 1), $h) 'warn'
+        }
+        if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State -and $fresh) {
             $sl.Account = Find-Account $id; $sl.Otp = $otp; $sl.Tries = 0; $sl.Pre = $false
             Set-SlotState $sl 'checking'
             $sl.Wv.CoreWebView2.Navigate($UrlMain)
