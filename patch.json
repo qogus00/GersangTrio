@@ -1,8 +1,8 @@
 {
- "version": "1.7.4",
+ "version": "1.7.5",
  "minVersion": "1.6.1",
  "files": {
-  "app/GersangTrio.ps1": "123b4df5216ea078d47fd7a5a86bcb60a9092c2649222cd61b6ae5adb900fdbe",
+  "app/GersangTrio.ps1": "0f10785f9777165de2bd7518d760d73ae7b6e682451611a9ca18a99bbdbe74c8",
   "app/fonts/noto-sans-kr-0-400-normal.woff2": "8bb06084ada54315545f0a93a0fecabfe21fb4fb8fc93fbedf515bf188e7f7df",
   "app/fonts/noto-sans-kr-0-700-normal.woff2": "52429bef278a4cbf00ca7030b68c67afc41d3fc972d8509c8d45fee85afb2f30",
   "app/fonts/noto-sans-kr-1-400-normal.woff2": "296be7fca256a675d2cc868d8d7928ef2127f2860d41179e1c5741d6ea2f6ca4",
@@ -254,9 +254,9 @@
   "app/fonts/noto-sans-kr.css": "283813c7e9e88e28536006971e3af35593ae894e5f6253ae897c25b6c167c9dc",
   "app/patch-worker.ps1": "db2239889d3e85729fbbef2bdae5b7a3359abce3b416845efb353660396e8705",
   "app/trio.ico": "e1a88c6a08d9fd2896e3cb85188bdc741672f82dba93ef5458cf3f9e70e0a284",
-  "app/ui.html": "d9c2c17f9bba97bd22b6c181b73aed7ab417e9471e064abdefd71425f5f4a3e0",
+  "app/ui.html": "021c78405851cf275d96337d990f8e6c002fc8edac2a6ee241c1b820b17d8ce6",
   "app/update.json": "845cf29138e6c568b17f960e99c0c1d2deab461a5c4906568d55c16abea4080f",
-  "app/version.txt": "b4767a7b3482b4c3053c2543d24af0e9cf2443c21f235eeaf63a220b55006176",
+  "app/version.txt": "98594a3b3cc978c5e9824f1cd88414949f7208bb9addc14186429543afc6639c",
   "사용설명.txt": "301c0e686ac9d6c18ec9ea33a40dfe953b7822bdcb886683a7ef061614e0c9ea"
  },
  "delete": [
