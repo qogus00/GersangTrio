@@ -29,6 +29,20 @@ public static class TrioNative {
 }
 '@
 [void][TrioNative]::SetProcessDPIAware()
+try {
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class TrioFlash {
+    [StructLayout(LayoutKind.Sequential)] struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
+    [DllImport("user32")] static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+    // 작업표시줄 단추만 깜빡임 (FLASHW_TRAY), 창을 앞으로 가져오면 멈춤 (FLASHW_TIMERNOFG) - 포커스는 빼앗지 않음
+    public static void Start(IntPtr h) {
+        FLASHWINFO f = new FLASHWINFO(); f.cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO));
+        f.hwnd = h; f.dwFlags = 2 | 12; f.uCount = uint.MaxValue; f.dwTimeout = 0; FlashWindowEx(ref f);
+    }
+}
+'@
+} catch { }
 [Windows.Forms.Application]::EnableVisualStyles()
 
 function Write-Log([string]$text) {
@@ -68,7 +82,8 @@ function Get-ReleaseHighlights([string]$body, [int]$max = 8) {
     $in = $false
     foreach ($l in $lines) {
         $t = $l.Trim()
-        if ($t -match '^#+\s*' -or $t -match '변경\s*내용') { $in = ($t -match '변경\s*내용'); continue }
+        if ($t -match '^#') { $in = ($t -match '변경\s*내용'); continue }   # 제목 줄 : '… 변경 내용' 제목 아래만 모음
+        if ($t -notmatch '^[-*]\s' -and $t -match '변경\s*내용') { $in = $true; continue }   # '#' 없이 쓴 제목 (항목 문장 안의 '변경 내용'은 제외)
         if ($in -and $t -match '^[-*]\s+(.+)$') { [void]$out.Add(($Matches[1] -replace '\*\*', '').Trim()) }
     }
     if ($out.Count -eq 0) { foreach ($l in $lines) { if ($l.Trim() -match '^[-*]\s+(.+)$') { [void]$out.Add(($Matches[1] -replace '\*\*', '').Trim()) } } }
@@ -1100,7 +1115,8 @@ function Tick-UpdateCheck {
             $script:UpdAvail = @{ Ver = $ver; Notes = $notes }
             Log "거상 트리오 새 버전 v$ver 이 있습니다. 위쪽 [업데이트] 를 누르면 패치합니다. (실행 중인 게임은 그대로)" 'ok'
             Send-UpdateAvail
-            try { $script:Tray.ShowBalloonTip(6000, '거상 트리오 - 새 버전', "v$ver 업데이트가 있습니다. 트리오 창 위쪽 [업데이트] 를 눌러주세요.", 'Info') } catch { }
+            try { $script:Tray.ShowBalloonTip(6000, '거상 트리오 - 새 버전', "v$ver 업데이트가 있습니다. 알림 영역 아이콘 우클릭 → [업데이트] 또는 트리오 창 위쪽 [업데이트]", 'Info') } catch { }
+            try { Start-UpdateAttention "$ver" } catch { }
         } catch { Write-Log "업데이트 확인 오류: $($_.Exception.Message)" }
         return
     }
@@ -1150,9 +1166,15 @@ function Tick-NotesFetch {
     } catch { Write-Log "변경 내용 읽기 실패: $($_.Exception.Message)" }
 }
 function Start-AppUpdate {
-    if (-not $script:UpdAvail) { Toast '새 버전 정보가 없습니다.' 'warn'; return }
-    if ($script:Run -and $script:Run.Phase -ne 'done') { Toast '접속이 진행 중입니다. 끝난 뒤 다시 눌러주세요.' 'warn'; return }
-    if ($script:Job) { Toast '게임 패치가 진행 중입니다. 끝난 뒤 다시 눌러주세요.' 'warn'; return }
+    $busy = ''
+    if (-not $script:UpdAvail) { $busy = '새 버전 정보가 없습니다.' }
+    elseif ($script:Run -and $script:Run.Phase -ne 'done') { $busy = '접속이 진행 중입니다. 끝난 뒤 다시 눌러주세요.' }
+    elseif ($script:Job) { $busy = '게임 패치가 진행 중입니다. 끝난 뒤 다시 눌러주세요.' }
+    if ($busy) {
+        Toast $busy 'warn'
+        if (-not $script:Form.Visible) { try { $script:Tray.ShowBalloonTip(4000, '거상 트리오 - 업데이트', $busy, 'Warning') } catch { } }
+        return
+    }
     Log "v$($script:UpdAvail.Ver) 업데이트를 위해 거상 트리오를 다시 시작합니다. (실행 중인 게임은 그대로 유지)" 'info'
     $script:RestartForUpdate = $true
     $script:Exiting = $true
@@ -1601,6 +1623,7 @@ $Timer.add_Tick({
         Tick-Slots
         if ($script:TickCount % 25 -eq 0) { Tick-KeepAlive }
         if ($script:TickCount % 5 -eq 0) { Tick-UpdateCheck; Tick-NotesFetch }
+        if ($script:TickCount % 3 -eq 0) { Tick-TrayBlink }
         if ($script:Run -and $script:Run.Phase -ne 'done') { Tick-Run }
         if ($script:Job) { Tick-Job }
         $script:TickCount++
@@ -1624,7 +1647,44 @@ $miOpen.Font = New-Object Drawing.Font($miOpen.Font, [Drawing.FontStyle]::Bold)
 $miExit = $menu.Items.Add('종료')
 $Tray.ContextMenuStrip = $menu
 $script:Tray = $Tray
+
+# 새 버전 알림 : 알림 영역 아이콘 깜빡임(배지) + 우클릭 메뉴 맨 위 [업데이트 vX 설치] + 작업표시줄 단추 깜빡임
+$miUpd = New-Object Windows.Forms.ToolStripMenuItem('업데이트')
+$miUpd.Font = New-Object Drawing.Font($miUpd.Font, [Drawing.FontStyle]::Bold)
+$miUpd.Available = $false
+$miUpdSep = New-Object Windows.Forms.ToolStripSeparator
+$miUpdSep.Available = $false
+$menu.Items.Insert(0, $miUpdSep); $menu.Items.Insert(0, $miUpd)
+$script:MiUpd = $miUpd; $script:MiUpdSep = $miUpdSep
+$script:TrayIconNormal = $Tray.Icon
+$script:TrayIconBadge = $null
+try {
+    $bmp = New-Object Drawing.Bitmap(32, 32)
+    $gr = [Drawing.Graphics]::FromImage($bmp); $gr.SmoothingMode = 'AntiAlias'
+    $gr.DrawIcon($script:TrayIconNormal, (New-Object Drawing.Rectangle(0, 0, 32, 32)))
+    $gr.FillEllipse((New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(255, 230, 172, 52))), 15, 0, 17, 17)
+    $gr.DrawEllipse((New-Object Drawing.Pen([Drawing.Color]::White, 2)), 16, 1, 15, 15)
+    $gr.Dispose()
+    $script:TrayIconBadge = [Drawing.Icon]::FromHandle($bmp.GetHicon())
+} catch { }
+$script:TrayBlink = $false
+function Start-UpdateAttention([string]$ver) {
+    $script:MiUpd.Text = "업데이트 v$ver 설치"; $script:MiUpd.Available = $true; $script:MiUpdSep.Available = $true
+    $script:Tray.Text = "거상 트리오 - v$ver 업데이트 있음"
+    if ($script:TrayIconBadge) { $script:TrayBlink = $true }
+    try { if ($script:Form.Visible) { [TrioFlash]::Start($script:Form.Handle) } } catch { }   # 작업표시줄 단추 깜빡임 (창을 앞으로 가져오면 멈춤)
+}
+function Stop-TrayBlink {   # 깜빡임만 멈추고 배지는 남김 (업데이트가 있다는 표시)
+    $script:TrayBlink = $false
+    if ($script:TrayIconBadge) { $script:Tray.Icon = $script:TrayIconBadge }
+}
+function Tick-TrayBlink {
+    if (-not $script:TrayBlink) { return }
+    $script:Tray.Icon = $(if ([object]::ReferenceEquals($script:Tray.Icon, $script:TrayIconBadge)) { $script:TrayIconNormal } else { $script:TrayIconBadge })
+}
+$miUpd.add_Click({ Stop-TrayBlink; Start-AppUpdate })
 function Show-Main {
+    if ($script:TrayBlink) { Stop-TrayBlink }
     $script:Form.Show()
     if ($script:Form.WindowState -eq 'Minimized') { $script:Form.WindowState = 'Normal' }
     $script:Form.Activate()
