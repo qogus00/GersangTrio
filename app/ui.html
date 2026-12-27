@@ -9,6 +9,7 @@
 :root{
   --bg:#14161c; --panel:#1c1f27; --panel2:#232733; --line:#2e3342; --text:#e8e6e1; --muted:#9097a8; --dim:#636a7c;
   --gold:#d9a441; --gold2:#f1c46b; --red:#e05a4f; --green:#4cbf7a; --blue:#5aa2e0; --amber:#e3a33b;
+  --well:#0f1116; --note:#171a21; --hover:#2a2f3d; --hoverline:#4a5166; --line2:#262a35; --tagbg:#2b3040;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:'Noto Sans KR',sans-serif;font-size:14px;-webkit-user-select:none;user-select:none}
@@ -19,7 +20,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 /* 헤더 */
 header{display:flex;align-items:center;gap:12px}
 .logo{display:flex;align-items:center;gap:10px}
-.logo .mark{width:34px;height:34px;border-radius:8px;background:linear-gradient(135deg,var(--gold2),#a8701d);display:grid;place-items:center;color:#1a1306;font-weight:700;font-size:17px}
+.logo .mark{width:34px;height:34px;border-radius:8px;background:linear-gradient(135deg,var(--gold2),color-mix(in srgb,var(--gold) 72%,#000));display:grid;place-items:center;color:#1a1306;font-weight:700;font-size:17px}
 .logo h1{margin:0;font-size:18px;font-weight:700;letter-spacing:-.3px}
 .logo small{display:block;color:var(--muted);font-size:11.5px;font-weight:400;margin-top:1px}
 .spacer{flex:1}
@@ -28,7 +29,7 @@ header{display:flex;align-items:center;gap:12px}
 .chip .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
 .chip.ok .dot{background:var(--green)} .chip.need .dot{background:var(--amber);box-shadow:0 0 0 3px rgba(227,163,59,.2)}
 .btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 13px;cursor:pointer;white-space:nowrap}
-.btn:hover{border-color:#4a5166;background:#2a2f3d}
+.btn:hover{border-color:var(--hoverline);background:var(--hover)}
 .btn:disabled{opacity:.45;cursor:default}
 .btn.gold{background:var(--gold);border-color:var(--gold);color:#1a1306;font-weight:700}
 .btn.gold:hover{background:var(--gold2)}
@@ -56,9 +57,9 @@ header{display:flex;align-items:center;gap:12px}
 .slot.running .badge{display:inline-block}
 select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none;cursor:pointer}
 select:focus{border-color:var(--gold)}
-.otp{width:100%;text-align:center;letter-spacing:6px;font-size:24px;font-weight:700;background:#0f1116;border:1px solid var(--line);border-radius:10px;padding:10px 6px;outline:none;font-variant-numeric:tabular-nums;color:var(--gold2)}
+.otp{width:100%;text-align:center;letter-spacing:6px;font-size:24px;font-weight:700;background:var(--well);border:1px solid var(--line);border-radius:10px;padding:10px 6px;outline:none;font-variant-numeric:tabular-nums;color:var(--gold2)}
 .otp::placeholder{letter-spacing:1px;font-size:14px;font-weight:400;color:var(--dim)}
-.otp:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(217,164,65,.15)}
+.otp:focus{border-color:var(--gold);box-shadow:0 0 0 3px color-mix(in srgb,var(--gold) 15%,transparent)}
 .otp.full{border-color:rgba(76,191,122,.7)}
 .otp.need{border-color:var(--amber);animation:pulse 1.2s infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 4px rgba(227,163,59,.25)}}
@@ -75,7 +76,7 @@ select:focus{border-color:var(--gold)}
 
 /* 실행 버튼 */
 .go{display:flex;gap:10px;align-items:stretch}
-.go .main{flex:1;border:none;border-radius:12px;padding:15px;cursor:pointer;background:linear-gradient(180deg,#e6b04c,#c98e2a);color:#1a1306;font-weight:700;font-size:18px;letter-spacing:-.3px;box-shadow:0 6px 20px rgba(217,164,65,.18)}
+.go .main{flex:1;border:none;border-radius:12px;padding:15px;cursor:pointer;background:linear-gradient(180deg,color-mix(in srgb,var(--gold2) 45%,var(--gold)),color-mix(in srgb,var(--gold) 86%,#000));color:#1a1306;font-weight:700;font-size:18px;letter-spacing:-.3px;box-shadow:0 6px 20px color-mix(in srgb,var(--gold) 18%,transparent)}
 .go .main:hover{filter:brightness(1.06)}
 .go .main:disabled{filter:grayscale(.7) brightness(.7);cursor:default}
 .go .main small{display:block;font-size:12px;font-weight:400;opacity:.75;margin-top:2px}
@@ -88,7 +89,7 @@ select:focus{border-color:var(--gold)}
 .job{display:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .job.show{display:block}
 .job .row{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px}
-.bar{height:6px;background:#0f1116;border-radius:3px;overflow:hidden}
+.bar{height:6px;background:var(--well);border-radius:3px;overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--gold),var(--gold2));transition:width .3s}
 
 /* 로그 */
@@ -111,24 +112,36 @@ select:focus{border-color:var(--gold)}
 .tabs button{background:none;border:none;padding:8px 14px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;font-weight:400}
 .tabs button.on{color:var(--gold2);border-bottom-color:var(--gold)}
 .pane{display:none}.pane.on{display:block}
+.subtabs{display:flex;gap:4px;margin-bottom:12px}
+.subtabs button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;color:var(--muted)}
+.subtabs button.on{border-color:var(--gold);color:var(--gold2);font-weight:700}
+.subpane{display:none}.subpane.on{display:block}
+.themes{display:flex;flex-wrap:wrap;gap:8px}
+.tsw{display:flex;flex-direction:column;align-items:center;gap:6px;padding:9px 10px 7px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);cursor:pointer;min-width:78px;color:var(--muted)}
+.tsw:hover{border-color:var(--hoverline)}
+.tsw.on{border-color:var(--gold);color:var(--gold2);font-weight:700;box-shadow:0 0 0 2px color-mix(in srgb,var(--gold) 28%,transparent)}
+.swc{display:flex;border-radius:5px;overflow:hidden;height:18px;width:58px;border:1px solid rgba(255,255,255,.08)}
+.swc i{flex:1}
+.ucol{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--muted)}
+.ucol input{width:42px;height:26px;padding:0;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer}
 .field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
 .field label{font-size:12px;color:var(--muted)}
-.inp{background:#0f1116;border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none;width:100%}
+.inp{background:var(--well);border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none;width:100%}
 .inp:focus{border-color:var(--gold)}
 .pathrow{display:flex;gap:6px}
-.note{font-size:12px;color:var(--muted);line-height:1.6;background:#171a21;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:6px 0 12px}
+.note{font-size:12px;color:var(--muted);line-height:1.6;background:var(--note);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:6px 0 12px}
 .note b{color:var(--text)}
 table.acc{width:100%;border-collapse:collapse;font-size:13px}
 table.acc th{color:var(--dim);font-weight:400;text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);font-size:12px}
-table.acc td{padding:7px 6px;border-bottom:1px solid #262a35}
+table.acc td{padding:7px 6px;border-bottom:1px solid var(--line2)}
 table.acc td.r{text-align:right;white-space:nowrap}
-.tag{font-size:11px;padding:1px 7px;border-radius:999px;background:#2b3040;color:var(--muted)}
-.tag.on{background:rgba(217,164,65,.15);color:var(--gold2)}
+.tag{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--tagbg);color:var(--muted)}
+.tag.on{background:color-mix(in srgb,var(--gold) 15%,transparent);color:var(--gold2)}
 .tag.bad{background:rgba(224,90,79,.15);color:#f0a49d}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .check{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
 .check input{width:16px;height:16px;accent-color:var(--gold)}
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:#2a2f3d;border:1px solid var(--line);padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;z-index:30;font-size:13px;pointer-events:none;max-width:80vw}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:var(--hover);border:1px solid var(--line);padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;z-index:30;font-size:13px;pointer-events:none;max-width:80vw}
 .toast.show{opacity:1;transform:translateX(-50%)}
 .toast.err{border-color:var(--red)} .toast.ok{border-color:var(--green)} .toast.warn{border-color:var(--amber)}
 .demo{position:fixed;top:6px;left:50%;transform:translateX(-50%);font-size:11px;background:#3a2d12;color:var(--gold2);padding:2px 10px;border-radius:999px;display:none}
@@ -192,14 +205,14 @@ html{touch-action:manipulation}
 .pre-pick{display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap}
 .pre-pick button{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:3px 10px;cursor:pointer;font-size:10.5px}
 .pre-pick button.on{border-color:var(--gold);color:var(--gold2);font-weight:700}
-::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2e3342;border-radius:5px;border:2px solid var(--panel)}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:2px solid var(--panel)}
 </style>
 </head>
 <body>
 <div class="demo" id="demo">미리보기 모드 (실제 동작은 '거상트리오 실행.bat' 으로)</div>
 <div class="app">
   <header>
-    <div class="logo"><div class="mark">巨</div><div><h1>거상 트리오 <span id="appVer" style="font-size:9.5px;color:var(--gold2);font-weight:400;background:#2b2516;border:1px solid #4a3c1c;border-radius:999px;padding:0 6px;margin-left:4px;vertical-align:1px"></span></h1><small>3계정 한 번에 접속 · 본클라 패치 → 다클라 자동 반영</small></div></div>
+    <div class="logo"><div class="mark">巨</div><div><h1>거상 트리오 <span id="appVer" style="font-size:9.5px;color:var(--gold2);font-weight:400;background:color-mix(in srgb,var(--gold) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--gold) 32%,var(--panel));border-radius:999px;padding:0 6px;margin-left:4px;vertical-align:1px"></span></h1><small>3계정 한 번에 접속 · 본클라 패치 → 다클라 자동 반영</small></div></div>
     <div class="spacer"></div>
     <div class="chip" id="verChip"><span class="dot"></span><span id="verText">버전 확인 중…</span></div>
     <button class="btn gold" id="btnPatch" style="display:none">패치</button>
@@ -232,7 +245,7 @@ html{touch-action:manipulation}
   <div class="box">
     <h2>설정</h2>
     <div class="tabs" id="setTabs">
-      <button data-p="pAcc" class="on">계정</button><button data-p="pBackup">내 설정 저장·불러오기</button><button data-p="pPath">프리셋 · 클라 경로</button><button data-p="pPatch">화면 · 패치</button>
+      <button data-p="pAcc" class="on">계정</button><button data-p="pBackup">내 설정 저장·불러오기</button><button data-p="pPath">프리셋 · 클라 경로</button><button data-p="pPatch">패치 · 게임 화면</button><button data-p="pDisp">트리오 디스플레이</button>
     </div>
     <div class="body">
       <div class="pane on" id="pAcc">
@@ -279,9 +292,6 @@ html{touch-action:manipulation}
       <div class="pane" id="pPatch">
         <div class="note">거상 서버의 패치 파일 중 <b>바뀐 것만</b> 받아 본클라에 적용한 뒤, 2·3클라 링크를 다시 맞춥니다. (거상스테이션과 같은 방식)<br>
           패치 중에는 거상을 모두 종료해주세요.</div>
-        <div class="field"><label>화면 크기 (글자·버튼·창 크기 함께 조정, 바로 적용)</label>
-          <div class="seg" id="scaleSeg"><button data-s="0.9">90%</button><button data-s="1">100%</button><button data-s="1.2">120%</button><button data-s="1.35">135%</button><button data-s="1.5">150%</button><button data-s="1.75">175%</button></div>
-          <div style="color:var(--dim);font-size:9.5px;margin-top:3px">단축키: Ctrl + 마우스 휠 / Ctrl + = · Ctrl + - · Ctrl + 0(100%)</div></div>
         <label class="check" style="margin-bottom:4px"><input type="checkbox" id="optFollow"> 계정별 인게임 화면 설정 따라가기</label>
         <div style="color:var(--dim);font-size:9.5px;margin:0 0 10px 22px;line-height:1.5">1·2·3클라에 계정 순서를 바꿔도, 각 계정이 쓰던 화면 설정(클라별 Assets\Config)이 그 계정을 따라갑니다.<br>처음 한 번은 평소 순서로 접속해 기준을 만들어 주세요.</div>
         <label class="check" style="margin-bottom:14px"><input type="checkbox" id="optDelete"> 패치 후 내려받은 패치 파일 삭제</label>
@@ -291,6 +301,19 @@ html{touch-action:manipulation}
           <button class="btn" id="btnPatchForce">같은 버전이어도 다시 패치</button>
         </div>
         <div class="note" style="margin-top:16px" id="starterNote"></div>
+      </div>
+      <div class="pane" id="pDisp">
+        <div class="subtabs" id="dispTabs"><button data-sp="dTheme" class="on">디자인 테마</button><button data-sp="dScale">화면 크기</button></div>
+        <div class="subpane on" id="dTheme">
+          <div class="note">트리오 창의 색상 테마를 고릅니다. 누르면 바로 적용되고, 다음 실행 때도 유지됩니다.</div>
+          <div class="themes" id="themeBtns"></div>
+          <label class="ucol">사용자 테마 색상 <input type="color" id="userCol" value="#7a5c99"> <span style="color:var(--dim);font-size:10px">색을 고르면 '사용자' 테마로 바뀝니다</span></label>
+        </div>
+        <div class="subpane" id="dScale">
+        <div class="field"><label>화면 크기 (글자·버튼·창 크기 함께 조정, 바로 적용)</label>
+          <div class="seg" id="scaleSeg"><button data-s="0.9">90%</button><button data-s="1">100%</button><button data-s="1.2">120%</button><button data-s="1.35">135%</button><button data-s="1.5">150%</button><button data-s="1.75">175%</button></div>
+          <div style="color:var(--dim);font-size:9.5px;margin-top:3px">단축키: Ctrl + 마우스 휠 / Ctrl + = · Ctrl + - · Ctrl + 0(100%)</div></div>
+        </div>
       </div>
     </div>
     <div class="foot"><button class="btn" data-close="mSettings">닫기</button></div>
@@ -342,6 +365,7 @@ function onMsg(m) {
       $('#optDelete').checked = !!m.deleteAfter;
       $('#optFollow').checked = m.followDisplay !== false;
       S.scale = m.uiScale || 1; renderScale();
+      if (m.uiTheme) { CT.name = m.uiTheme; if (m.uiThemeUser) CT.user = m.uiThemeUser; applyColorTheme(false); }
       if (m.appVersion) $('#appVer').textContent = 'v' + m.appVersion;
       renderAll(); break;
     case 'log': addLog(m.text, m.level, m.time); break;
@@ -356,6 +380,7 @@ function onMsg(m) {
       if (m.ok === false) toast(`${LABEL[m.slot]}: OTP 확인 실패`, 'err');
       renderGo(); break; }
     case 'needOtp': {
+      S.verified[m.slot] = null; paintOtp(m.slot); renderGo();
       const inp = $(`#otp${m.slot}`);
       if (inp) { inp.value = ''; inp.classList.add('need'); inp.classList.remove('full', 'ok'); inp.focus(); toast(`${LABEL[m.slot]}: ${m.reason}`, 'warn'); }
       else {   // 'OTP 미사용'으로 등록된 계정인데 OTP 를 요구받은 경우
@@ -612,6 +637,45 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 
 /* ── 화면 배율 ── */
 const SCALES = [0.9, 1, 1.2, 1.35, 1.5, 1.75];
+// ── 디자인 테마 : BRPM 컬러 테마(모노·파랑·녹색·베이지·사용자)와 같은 계산 방식, 트리오는 어두운 화면 기준
+const CTHEMES = [['gold', '기본', null], ['mono', '모노', '#5E6670'], ['blue', '파랑', '#3B6EA5'], ['green', '녹색', '#2E7D4F'], ['beige', '베이지', '#8C6A47']];
+const CT_KEYS = ['--bg', '--panel', '--panel2', '--line', '--line2', '--well', '--note', '--hover', '--hoverline', '--tagbg', '--text', '--muted', '--dim', '--gold', '--gold2'];
+const CT_GOLD = { '--panel2': '#232733', '--line': '#2e3342', '--gold': '#d9a441', '--gold2': '#f1c46b' };
+const CT = { name: 'gold', user: '#7a5c99' };
+try { const c = JSON.parse(localStorage.getItem('trio-theme') || 'null'); if (c && c.name) { CT.name = c.name; CT.user = c.user || CT.user; } } catch (e) { }
+function hexHsl(hex) {
+  hex = String(hex || '').replace('#', ''); if (hex.length === 3) hex = hex.replace(/./g, '$&$&');
+  const r = parseInt(hex.slice(0, 2), 16) / 255, g = parseInt(hex.slice(2, 4), 16) / 255, b = parseInt(hex.slice(4, 6), 16) / 255;
+  if (isNaN(r + g + b)) return [150, 30, 35];
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn; let h = 0, s = 0;
+  if (d) { s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; }
+  return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
+}
+function HS(h, s, l) { return `hsl(${h} ${Math.max(0, Math.min(100, s)).toFixed(1)}% ${Math.max(0, Math.min(100, l)).toFixed(1)}%)`; }
+function themeVars(hex) {
+  const c = hexHsl(hex), h = c[0], S = Math.max(c[1], 6);
+  return { '--bg': HS(h, S * .25, 8), '--panel': HS(h, S * .22, 11.5), '--panel2': HS(h, S * .22, 15), '--line': HS(h, S * .18, 23), '--line2': HS(h, S * .16, 16),
+    '--well': HS(h, S * .25, 6), '--note': HS(h, S * .22, 10), '--hover': HS(h, S * .2, 19), '--hoverline': HS(h, S * .18, 34), '--tagbg': HS(h, S * .2, 20),
+    '--text': HS(h, S * .2, 91), '--muted': HS(h, S * .12, 64), '--dim': HS(h, S * .1, 45), '--gold': HS(h, S * .8, 60), '--gold2': HS(h, S * .8, 73) };
+}
+function ctHex(name) { if (name === 'user') return CT.user; const f = CTHEMES.find(x => x[0] === name); return f ? f[2] : null; }
+function applyColorTheme(save) {
+  const st = document.documentElement.style, hex = ctHex(CT.name);
+  if (!hex) CT_KEYS.forEach(k => st.removeProperty(k));   // 기본(골드) = 원래 색
+  else { const v = themeVars(hex); CT_KEYS.forEach(k => st.setProperty(k, v[k])); }
+  try { localStorage.setItem('trio-theme', JSON.stringify(CT)); } catch (e) { }
+  if (save && host) send({ cmd: 'setTheme', theme: CT.name, user: CT.user });
+  renderThemeBtns();
+}
+function renderThemeBtns() {
+  const box = $('#themeBtns'); if (!box) return;
+  box.innerHTML = CTHEMES.concat([['user', '사용자', CT.user]]).map(x => {
+    const v = x[2] ? themeVars(x[2]) : CT_GOLD;
+    return `<button type="button" class="tsw${CT.name === x[0] ? ' on' : ''}" data-ct="${x[0]}" title="${x[1]} 테마"><span class="swc"><i style="background:${v['--panel2']}"></i><i style="background:${v['--line']}"></i><i style="background:${v['--gold']}"></i><i style="background:${v['--gold2']}"></i></span><span>${x[1]}</span></button>`;
+  }).join('');
+  const uc = $('#userCol'); if (uc && document.activeElement !== uc) uc.value = CT.user;
+}
+applyColorTheme(false);
 function renderScale() { $$('#scaleSeg button').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.s - (S.scale || 1)) < 0.01)); }
 function setScale(v) {
   S.scale = v; renderScale();
@@ -641,6 +705,9 @@ $('#btnRebuild').onclick = () => ask('다클라 재구성', `'${S.presets[editPr
 $$('#srvSeg button').forEach(b => b.onclick = () => { editSrv = b.dataset.v; paintSrv(); });
 $('#btnSettings').onclick = () => { editAcc(null); editPre = S.currentPreset; renderPathEditor(); $('#mSettings').classList.add('show'); };
 $$('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).classList.remove('show'));
+$$('#dispTabs button').forEach(b => b.onclick = () => { $$('#dispTabs button').forEach(x => x.classList.toggle('on', x === b)); $$('#pDisp .subpane').forEach(p => p.classList.toggle('on', p.id === b.dataset.sp)); });
+$('#themeBtns').onclick = e => { const b = e.target.closest('[data-ct]'); if (!b) return; CT.name = b.dataset.ct; applyColorTheme(true); toast(b.textContent.trim() + ' 테마', 'ok'); };
+$('#userCol').oninput = () => { CT.user = $('#userCol').value; CT.name = 'user'; applyColorTheme(true); };
 $$('#setTabs button').forEach(b => b.onclick = () => { $$('#setTabs button').forEach(x => x.classList.toggle('on', x === b)); $$('.pane').forEach(p => p.classList.toggle('on', p.id === b.dataset.p)); });
 $('#btnImport').onclick = () => send({ cmd: 'importStation' });
 function askPass(confirmTwice, info) {

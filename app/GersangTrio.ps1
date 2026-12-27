@@ -321,6 +321,8 @@ function New-DefaultSettings {
         deleteAfter   = $true
         autoLaunch    = $true
         uiScale       = 1.0
+        uiTheme       = 'gold'          # 트리오 디자인 테마 (gold·mono·blue·green·beige·user)
+        uiThemeUser   = '#7a5c99'       # '사용자' 테마 색상
         winBounds     = ''              # 트리오 창 위치·크기 "x,y,너비,높이" (옮기거나 크기를 바꾸면 자동 저장)
         followDisplay = $true
         lastAccounts  = @('', '', '')
@@ -376,6 +378,8 @@ function Load-Settings {
         if ($null -ne $j.deleteAfter) { $s.deleteAfter = [bool]$j.deleteAfter }
         if ($null -ne $j.autoLaunch) { $s.autoLaunch = [bool]$j.autoLaunch }
         if ($null -ne $j.uiScale) { $s.uiScale = [double]$j.uiScale }
+        if ($j.uiTheme) { $s.uiTheme = [string]$j.uiTheme }
+        if ($j.uiThemeUser -and [string]$j.uiThemeUser -match '^#[0-9a-fA-F]{6}$') { $s.uiThemeUser = [string]$j.uiThemeUser }
         if ($j.winBounds) { $s.winBounds = [string]$j.winBounds }
         if ($null -ne $j.followDisplay) { $s.followDisplay = [bool]$j.followDisplay }
         if ($j.sessionsAt) { $sa = @($j.sessionsAt); $s.sessionsAt = @(0..2 | ForEach-Object { if ($_ -lt $sa.Count -and $sa[$_]) { [string]$sa[$_] } else { '' } }) }
@@ -451,6 +455,8 @@ function Send-State {
         deleteAfter = $script:Settings.deleteAfter
         autoLaunch = $script:Settings.autoLaunch
         uiScale = $script:Settings.uiScale
+        uiTheme = $script:Settings.uiTheme
+        uiThemeUser = $script:Settings.uiThemeUser
         server = $script:Settings.server
         followDisplay = $script:Settings.followDisplay
         accounts = $accs
@@ -648,7 +654,7 @@ foreach ($sl in $script:Slots) {
 
 function Set-Session($slot, [string]$id) {
     $slot.LoggedAs = $id
-    if (-not $id) { $slot.LoginAt = [datetime]::MinValue; $script:Settings.sessionsAt[$slot.Index] = '' }
+    if (-not $id) { $slot.LoginAt = [datetime]::MinValue; $script:Settings.sessionsAt[$slot.Index] = ''; Send-UI @{ type = 'verify'; slot = $slot.Index; ok = $null } }
     if ($script:Settings.sessions[$slot.Index] -ne $id) { $script:Settings.sessions[$slot.Index] = $id; Save-Settings }
 }
 # 아이디·비밀번호(·OTP)로 실제 로그인에 성공한 시각 기록
@@ -964,6 +970,7 @@ function Start-Run($slotIdx, $otps, [bool]$loginOnly = $false) {
         if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State -and -not $fresh) {
             $h = $(if ($sl.LoginAt -ne [datetime]::MinValue) { '{0:N1}시간 전' -f ([datetime]::Now - $sl.LoginAt).TotalHours } else { '시각 모름' })
             Log ("[{0}클라] 로그인한 지 오래되어({1}) 게임 실행 전에 다시 로그인합니다. (OTP 필요)" -f ($i + 1), $h) 'warn'
+            Send-UI @{ type = 'verify'; slot = $i; ok = $null }
         }
         if ($sl.LoggedIn -and ($sl.LoggedAs -ieq $id) -and $BusyStates -notcontains $sl.State -and $fresh) {
             $sl.Account = Find-Account $id; $sl.Otp = $otp; $sl.Tries = 0; $sl.Pre = $false
@@ -1484,6 +1491,12 @@ function On-UiMessage($m) {
             $cur = $script:Settings.clientPaths[[int]$m.slot]
             if ($cur -and (Test-Path $cur)) { $dlg.SelectedPath = $cur }
             if ($dlg.ShowDialog($script:Form) -eq 'OK') { Send-UI @{ type = 'folder'; slot = [int]$m.slot; path = $dlg.SelectedPath } }
+        }
+        'setTheme' {
+            $t = [string]$m.theme
+            if (@('gold', 'mono', 'blue', 'green', 'beige', 'user') -contains $t) { $script:Settings.uiTheme = $t }
+            if ([string]$m.user -match '^#[0-9a-fA-F]{6}$') { $script:Settings.uiThemeUser = [string]$m.user }
+            Save-Settings
         }
         'setScale' { $script:Settings.uiScale = [double]$m.scale; Apply-Scale $script:Settings.uiScale; Save-WinBounds; Save-Settings }
         'checkVersion' { Start-Worker 'version' }
